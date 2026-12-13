@@ -2,19 +2,19 @@ SETUP
   VAR bomba := GPIO<OUT, GPIO2>
   VAR contador := INT<0>
   VAR boia := GPIO<IN, GPIO6>
+  VAR teste := BOOL<FALSE>
 
 ENDSETUP
-
-
 
 -- Execução principal
 MAIN
   THREAD rung_01 
-    boia IS TRUE -> bomba SET TRUE
+    teste IS FALSE -> bomba SET TRUE
   ENDTHREAD
 
-  THREAD rung_02
-    boia IS FALSE -> bomba SET TRUE
+  THREAD rung_02 
+
+  bomba IS TRUE -> teste SET TRUE
   ENDTHREAD
 
 ENDMAIN
