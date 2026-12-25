@@ -1,0 +1,62 @@
+use crate::model::{DataType, LadderElementKind, Language};
+
+/// Metadados semânticos de um símbolo do catálogo.
+/// A representação visual (máscara/tint) pertence à IDE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementSpec {
+    pub alias: &'static str,
+    pub language: Language,
+    pub kind: LadderElementKind,
+    /// Tipo aceito no operando do elemento; `None` aceita qualquer tipo
+    /// (desde que `operand` e `rhs` sejam compatíveis).
+    pub operand_type: Option<DataType>,
+}
+
+pub const LADDER_SPECS: &[ElementSpec] = &[
+    ElementSpec {
+        alias: "NO",
+        language: Language::Ladder,
+        kind: LadderElementKind::NormalOpen,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "NC",
+        language: Language::Ladder,
+        kind: LadderElementKind::NormalClosed,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "COIL",
+        language: Language::Ladder,
+        kind: LadderElementKind::Coil,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "EQ",
+        language: Language::Ladder,
+        kind: LadderElementKind::Equal,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "NE",
+        language: Language::Ladder,
+        kind: LadderElementKind::NotEqual,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "SET",
+        language: Language::Ladder,
+        kind: LadderElementKind::SetBool,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "RST",
+        language: Language::Ladder,
+        kind: LadderElementKind::ResetBool,
+        operand_type: Some(DataType::Bool),
+    },
+];
+
+pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {
+    LADDER_SPECS.iter().find(|spec| spec.kind == kind)
+}

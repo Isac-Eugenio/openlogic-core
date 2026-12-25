@@ -1,0 +1,10 @@
+[package]
+name = "logic-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+postcard.workspace = true
+heapless.workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "logic-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+logic-protocol = { path = "../protocol" }
+serde.workspace = true
+postcard.workspace = true
+heapless.workspace = true
+
+[[test]]
+name = "protocol_roundtrip"
+path = "../../tests/protocol_roundtrip.rs"
+
+[[test]]
+name = "scan_cycle"
+path = "../../tests/scan_cycle.rs"
+
+[[test]]
+name = "target_setup"
+path = "../../tests/target_setup.rs"
+
+[[test]]
+name = "operations"
+path = "../../tests/operations.rs"
