@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    FunctionId, LadderElementKind, Operand, RungId, MAX_FUNCTION_ARGS,
+    FunctionId, LadderElementKind, Operand, RungId, MAX_ELEMENT_ARGS,
 };
 
 impl Default for Element {
@@ -23,8 +23,8 @@ pub struct Element {
     pub rhs: Option<Operand>,
     /// Id da função chamada quando `kind == Function`.
     pub function: Option<FunctionId>,
-    /// Argumentos passados na chamada (ou vazio nos demais elementos).
-    pub args: heapless::Vec<Operand, MAX_FUNCTION_ARGS>,
+    /// Argumentos de chamada ou entradas de operadores booleanos n-ários.
+    pub args: heapless::Vec<Operand, MAX_ELEMENT_ARGS>,
 }
 
 impl Element {
@@ -132,7 +132,7 @@ impl Element {
         &self.args
     }
 
-    pub fn set_args(&mut self, args: heapless::Vec<Operand, MAX_FUNCTION_ARGS>) {
+    pub fn set_args(&mut self, args: heapless::Vec<Operand, MAX_ELEMENT_ARGS>) {
         self.args = args;
     }
 

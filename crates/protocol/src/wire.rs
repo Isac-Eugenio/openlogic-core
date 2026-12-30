@@ -13,6 +13,9 @@ pub type FunctionId = u32;
 /// Quantidade máxima de parâmetros/argumentos de uma chamada de função.
 pub const MAX_FUNCTION_ARGS: usize = 8;
 
+/// Quantidade máxima de operandos de um elemento (ex.: entradas de AND/OR/NAND...).
+pub const MAX_ELEMENT_ARGS: usize = 16;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Language {
@@ -33,6 +36,15 @@ pub enum LadderElementKind {
     Function = 7,
     /// Encerra a função atual, opcionalmente retornando um valor.
     Return = 8,
+    /// Operador lógico booleano n-ário (`args`, ou `operand` + `rhs` legado).
+    And = 9,
+    Or = 10,
+    Xor = 11,
+    /// Operador lógico booleano unário (`operand`).
+    Not = 12,
+    Nand = 13,
+    Nor = 14,
+    Xnor = 15,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -159,8 +171,8 @@ pub struct ElementWire {
     pub rhs: Option<OperandWire>,
     /// Função chamada quando `kind == Function`.
     pub function: Option<FunctionId>,
-    /// Argumentos da chamada (ou vazio nos demais elementos).
-    pub args: heapless::Vec<OperandWire, MAX_FUNCTION_ARGS>,
+    /// Argumentos de chamada ou entradas de operadores booleanos n-ários.
+    pub args: heapless::Vec<OperandWire, MAX_ELEMENT_ARGS>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -37,3 +37,7 @@ path = "../../tests/functions.rs"
 [[test]]
 name = "model_api"
 path = "../../tests/model_api.rs"
+
+[[test]]
+name = "boolean_ops"
+path = "../../tests/boolean_ops.rs"

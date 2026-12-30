@@ -148,6 +148,7 @@ impl<'a> Machine<'a> {
             match instr {
                 Instr::LoadBool(var) => push(&mut stack, self.bool_of(*var, tags)?)?,
                 Instr::LoadNot(var) => push(&mut stack, !self.bool_of(*var, tags)?)?,
+                Instr::LoadConst(value) => push(&mut stack, *value)?,
                 Instr::LoadCompare { lhs, rhs, op } => {
                     let result = self.compare(*lhs, *rhs, *op, tags)?;
                     push(&mut stack, result)?;
@@ -161,6 +162,15 @@ impl<'a> Machine<'a> {
                     let b = stack.pop().ok_or(VmError::StackUnderflow)?;
                     let a = stack.pop().ok_or(VmError::StackUnderflow)?;
                     push(&mut stack, a || b)?;
+                }
+                Instr::Xor => {
+                    let b = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    let a = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    push(&mut stack, a ^ b)?;
+                }
+                Instr::Not => {
+                    let value = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    push(&mut stack, !value)?;
                 }
                 Instr::Dup => {
                     let top = *stack.last().ok_or(VmError::StackUnderflow)?;

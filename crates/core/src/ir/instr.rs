@@ -37,6 +37,7 @@ pub enum IrOperand {
 pub enum Instr {
     LoadBool(VarRef),
     LoadNot(VarRef),
+    LoadConst(bool),
     LoadCompare {
         lhs: IrOperand,
         rhs: IrOperand,
@@ -44,6 +45,8 @@ pub enum Instr {
     },
     And,
     Or,
+    Xor,
+    Not,
     /// Duplica o topo da pilha (permite várias ações compartilharem o mesmo power flow).
     Dup,
     StoreBool(VarRef),

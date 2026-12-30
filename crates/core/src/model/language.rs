@@ -67,6 +67,48 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::Return,
         operand_type: None,
     },
+    ElementSpec {
+        alias: "AND",
+        language: Language::Ladder,
+        kind: LadderElementKind::And,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "OR",
+        language: Language::Ladder,
+        kind: LadderElementKind::Or,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "XOR",
+        language: Language::Ladder,
+        kind: LadderElementKind::Xor,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "NOT",
+        language: Language::Ladder,
+        kind: LadderElementKind::Not,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "NAND",
+        language: Language::Ladder,
+        kind: LadderElementKind::Nand,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "NOR",
+        language: Language::Ladder,
+        kind: LadderElementKind::Nor,
+        operand_type: Some(DataType::Bool),
+    },
+    ElementSpec {
+        alias: "XNOR",
+        language: Language::Ladder,
+        kind: LadderElementKind::Xnor,
+        operand_type: Some(DataType::Bool),
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

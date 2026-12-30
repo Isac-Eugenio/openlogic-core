@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use crate::ir::{CmpOp, FunctionCode, Instr, IrOperand, IrProgram, RungCode, VarRef};
 use crate::model::{
     Binding, DataType, Element, Function, FunctionId, LadderElementKind, Operand, Program, Rung,
-    TagId, TagWire, TargetError, MAX_FUNCTION_ARGS,
+    TagId, TagWire, TargetError, Value, MAX_FUNCTION_ARGS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,7 @@ pub enum CompileError {
     CompareTypeMismatch { lhs: DataType, rhs: DataType },
     InvalidGpio(TagId),
     ProgramTooLarge,
+    ExpectedBool { got: DataType },
     DuplicateFunction(FunctionId),
     DuplicateSymbol(TagId),
     TooManyParameters(FunctionId),
@@ -192,6 +193,24 @@ impl Scope {
         Ok(var)
     }
 
+    fn bool_operand(
+        &self,
+        operand: Operand,
+        program: &Program,
+    ) -> Result<IrOperand, CompileError> {
+        let (ir, data_type) = self.resolve_operand(operand, program)?;
+        if data_type != DataType::Bool {
+            return match operand {
+                Operand::Tag(tag) => Err(CompileError::TypeMismatch {
+                    tag,
+                    expected: DataType::Bool,
+                }),
+                Operand::Literal(_) => Err(CompileError::ExpectedBool { got: data_type }),
+            };
+        }
+        Ok(ir)
+    }
+
     fn compare(
         &self,
         element: &Element,
@@ -240,22 +259,7 @@ impl<'a> Compiler<'a> {
 
             for (index, element) in rung.elements.iter().enumerate() {
                 if is_condition(element.kind) {
-                    let condition = match element.kind {
-                        LadderElementKind::NormalOpen => {
-                            Instr::LoadBool(scope.bool_var(element, self.program)?)
-                        }
-                        LadderElementKind::NormalClosed => {
-                            Instr::LoadNot(scope.bool_var(element, self.program)?)
-                        }
-                        LadderElementKind::Equal => {
-                            scope.compare(element, self.program, CmpOp::Eq)?
-                        }
-                        LadderElementKind::NotEqual => {
-                            scope.compare(element, self.program, CmpOp::Ne)?
-                        }
-                        _ => unreachable!(),
-                    };
-                    code.push(condition);
+                    self.compile_condition(&mut code, element, scope)?;
                     if has_power {
                         code.push(Instr::And);
                     }
@@ -283,6 +287,86 @@ impl<'a> Compiler<'a> {
             out.push(RungCode { id: rung.id, code });
         }
         Ok(out)
+    }
+
+    fn compile_condition(
+        &mut self,
+        code: &mut Vec<Instr>,
+        element: &Element,
+        scope: &Scope,
+    ) -> Result<(), CompileError> {
+        match element.kind {
+            LadderElementKind::NormalOpen => {
+                code.push(Instr::LoadBool(scope.bool_var(element, self.program)?));
+            }
+            LadderElementKind::NormalClosed => {
+                code.push(Instr::LoadNot(scope.bool_var(element, self.program)?));
+            }
+            LadderElementKind::Equal => {
+                code.push(scope.compare(element, self.program, CmpOp::Eq)?);
+            }
+            LadderElementKind::NotEqual => {
+                code.push(scope.compare(element, self.program, CmpOp::Ne)?);
+            }
+            LadderElementKind::And
+            | LadderElementKind::Or
+            | LadderElementKind::Xor
+            | LadderElementKind::Nand
+            | LadderElementKind::Nor
+            | LadderElementKind::Xnor => {
+                self.compile_boolean_gate(code, element, scope)?;
+            }
+            LadderElementKind::Not => {
+                let operand = element.operand.ok_or(CompileError::MissingOperand)?;
+                let operand = scope.bool_operand(operand, self.program)?;
+                push_bool_operand(code, operand);
+                code.push(Instr::Not);
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn compile_boolean_gate(
+        &mut self,
+        code: &mut Vec<Instr>,
+        element: &Element,
+        scope: &Scope,
+    ) -> Result<(), CompileError> {
+        // Formato novo: `args` com n entradas. Formato legado: `operand` + `rhs`.
+        let inputs: Vec<Operand> = if !element.args.is_empty() {
+            element.args.iter().copied().collect()
+        } else {
+            let mut legacy = Vec::new();
+            if let Some(operand) = element.operand {
+                legacy.push(operand);
+            }
+            if let Some(rhs) = element.rhs {
+                legacy.push(rhs);
+            }
+            legacy
+        };
+        if inputs.len() < 2 {
+            return Err(CompileError::MissingOperand);
+        }
+
+        let mut resolved = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            resolved.push(scope.bool_operand(input, self.program)?);
+        }
+
+        push_bool_operand(code, resolved[0]);
+        for operand in resolved.iter().skip(1) {
+            push_bool_operand(code, *operand);
+            code.push(binary_boolean_instr(element.kind));
+        }
+        if matches!(
+            element.kind,
+            LadderElementKind::Nand | LadderElementKind::Nor | LadderElementKind::Xnor
+        ) {
+            code.push(Instr::Not);
+        }
+        Ok(())
     }
 
     fn compile_action(
@@ -413,7 +497,31 @@ fn is_condition(kind: LadderElementKind) -> bool {
             | LadderElementKind::NormalClosed
             | LadderElementKind::Equal
             | LadderElementKind::NotEqual
+            | LadderElementKind::And
+            | LadderElementKind::Or
+            | LadderElementKind::Xor
+            | LadderElementKind::Not
+            | LadderElementKind::Nand
+            | LadderElementKind::Nor
+            | LadderElementKind::Xnor
     )
+}
+
+fn binary_boolean_instr(kind: LadderElementKind) -> Instr {
+    match kind {
+        LadderElementKind::And | LadderElementKind::Nand => Instr::And,
+        LadderElementKind::Or | LadderElementKind::Nor => Instr::Or,
+        LadderElementKind::Xor | LadderElementKind::Xnor => Instr::Xor,
+        _ => unreachable!("operador booleano esperado"),
+    }
+}
+
+fn push_bool_operand(code: &mut Vec<Instr>, operand: IrOperand) {
+    match operand {
+        IrOperand::Var(var) => code.push(Instr::LoadBool(var)),
+        IrOperand::Literal(Value::Bool(value)) => code.push(Instr::LoadConst(value)),
+        IrOperand::Literal(_) => unreachable!("bool_operand garante tipo Bool"),
+    }
 }
 
 fn is_action(kind: LadderElementKind) -> bool {

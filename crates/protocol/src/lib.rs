@@ -17,6 +17,6 @@ pub use target::{
     EspChip, EspOption, MODULES, TargetError, TargetSetup, chip_for_module,
 };
 pub use wire::{
-    FunctionId, MAX_FUNCTION_ARGS, TagId, RungId,
+    FunctionId, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS, TagId, RungId,
 };
 pub use version::PROTOCOL_VERSION;
