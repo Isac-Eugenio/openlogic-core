@@ -20,6 +20,7 @@ fn gpio_program() -> Program {
             Tag::gpio(1, "botao", btn),
             Tag::gpio(2, "bomba", pump),
         ],
+        functions: vec![],
         rungs: vec![Rung {
             id: 1,
             elements: vec![
@@ -30,6 +31,8 @@ fn gpio_program() -> Program {
                     row: 0,
                     operand: Some(Operand::Tag(1)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
                 Element {
                     kind: LadderElementKind::Coil,
@@ -38,6 +41,8 @@ fn gpio_program() -> Program {
                     row: 0,
                     operand: Some(Operand::Tag(2)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
             ],
         }],
@@ -149,6 +154,7 @@ fn mailbox_applies_set_tag_before_scan() {
             Tag::new(1, "start", Value::Bool(false)),
             Tag::new(2, "bomba", Value::Bool(false)),
         ],
+        functions: vec![],
         rungs: vec![Rung {
             id: 1,
             elements: vec![
@@ -159,6 +165,8 @@ fn mailbox_applies_set_tag_before_scan() {
                     row: 0,
                     operand: Some(Operand::Tag(1)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
                 Element {
                     kind: LadderElementKind::Coil,
@@ -167,6 +175,8 @@ fn mailbox_applies_set_tag_before_scan() {
                     row: 0,
                     operand: Some(Operand::Tag(2)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
             ],
         }],

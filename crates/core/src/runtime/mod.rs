@@ -8,4 +8,4 @@ pub use clock::{ManualClock, Tick};
 pub use mailbox::{Command, Mailbox};
 pub use scan::{GpioIo, ScanCycle, ScanError};
 pub use tags::{SharedTags, TagBackend, TagError, TagMeta, TagStore};
-pub use vm::{Vm, VmError};
+pub use vm::{MAX_CALL_DEPTH, Vm, VmError};

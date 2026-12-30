@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 pub type TagId = u32;
 pub type RungId = u32;
+pub type FunctionId = u32;
+
+/// Quantidade máxima de parâmetros/argumentos de uma chamada de função.
+pub const MAX_FUNCTION_ARGS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[repr(u8)]
@@ -25,6 +29,10 @@ pub enum LadderElementKind {
     NotEqual = 4,
     SetBool = 5,
     ResetBool = 6,
+    /// Chamada de função do projeto (ação de rung, condicionada ao fluxo de energia).
+    Function = 7,
+    /// Encerra a função atual, opcionalmente retornando um valor.
+    Return = 8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -141,7 +149,7 @@ pub struct TagWire {
 
 /// Elemento do diagrama. Terminais são sempre BOOL; o analógico entra por `operand`.
 /// `rhs` é o segundo operando de comparações (`Equal`/`NotEqual`).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ElementWire {
     pub kind: LadderElementKind,
     pub rung: RungId,
@@ -149,6 +157,10 @@ pub struct ElementWire {
     pub row: u16,
     pub operand: Option<OperandWire>,
     pub rhs: Option<OperandWire>,
+    /// Função chamada quando `kind == Function`.
+    pub function: Option<FunctionId>,
+    /// Argumentos da chamada (ou vazio nos demais elementos).
+    pub args: heapless::Vec<OperandWire, MAX_FUNCTION_ARGS>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

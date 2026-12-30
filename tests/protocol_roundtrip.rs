@@ -12,6 +12,7 @@ fn sample_program() -> Program {
             Tag::new(1, "botao", Value::Bool(false)),
             Tag::new(2, "bomba", Value::Bool(false)),
         ],
+        functions: vec![],
         rungs: vec![Rung {
             id: 1,
             elements: vec![
@@ -22,6 +23,8 @@ fn sample_program() -> Program {
                     row: 0,
                     operand: Some(Operand::Tag(1)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
                 Element {
                     kind: LadderElementKind::Coil,
@@ -30,6 +33,8 @@ fn sample_program() -> Program {
                     row: 0,
                     operand: Some(Operand::Tag(2)),
                     rhs: None,
+                    function: None,
+                    args: heapless::Vec::new(),
                 },
             ],
         }],

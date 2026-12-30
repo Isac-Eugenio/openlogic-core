@@ -55,6 +55,18 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::ResetBool,
         operand_type: Some(DataType::Bool),
     },
+    ElementSpec {
+        alias: "CALL",
+        language: Language::Ladder,
+        kind: LadderElementKind::Function,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "RET",
+        language: Language::Ladder,
+        kind: LadderElementKind::Return,
+        operand_type: None,
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

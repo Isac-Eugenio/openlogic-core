@@ -8,7 +8,11 @@ license.workspace = true
 logic-protocol = { path = "../protocol" }
 serde.workspace = true
 postcard.workspace = true
-heapless.workspace = true
+heapless = { workspace = true, features = ["portable-atomic"] }
+portable-atomic.workspace = true
+
+[target.'cfg(any(target_arch = "riscv32", target_arch = "xtensa"))'.dependencies]
+portable-atomic = { workspace = true, features = ["unsafe-assume-single-core"] }
 
 [[test]]
 name = "protocol_roundtrip"
@@ -25,3 +29,11 @@ path = "../../tests/target_setup.rs"
 [[test]]
 name = "operations"
 path = "../../tests/operations.rs"
+
+[[test]]
+name = "functions"
+path = "../../tests/functions.rs"
+
+[[test]]
+name = "model_api"
+path = "../../tests/model_api.rs"

@@ -1,5 +1,5 @@
 use logic_core::compile::{CompileError, compile};
-use logic_core::ir::{CmpOp, Instr, IrProgram};
+use logic_core::ir::{CmpOp, Instr, IrOperand, IrProgram, VarRef};
 use logic_core::model::language::spec_for;
 use logic_core::model::{
     DataType, Element, GpioConfig, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup,
@@ -17,6 +17,8 @@ fn el(kind: LadderElementKind, operand: Operand, rhs: Option<Operand>) -> Elemen
         row: 0,
         operand: Some(operand),
         rhs,
+        function: None,
+        args: heapless::Vec::new(),
     }
 }
 
@@ -38,6 +40,7 @@ fn compare_program(op: LadderElementKind) -> Program {
             Tag::new(2, "igual", Value::Bool(false)),
             Tag::new(3, "diferente", Value::Bool(false)),
         ],
+        functions: vec![],
         rungs: vec![
             Rung {
                 id: 1,
@@ -71,16 +74,16 @@ fn equal_and_not_equal_drive_coils() {
     assert_eq!(
         ir.rungs[0].code[0],
         Instr::LoadCompare {
-            lhs: Operand::Tag(1),
-            rhs: Operand::Literal(Value::Int(10)),
+            lhs: IrOperand::Var(VarRef::Global(1)),
+            rhs: IrOperand::Literal(Value::Int(10)),
             op: CmpOp::Eq,
         }
     );
     assert_eq!(
         ir.rungs[1].code[0],
         Instr::LoadCompare {
-            lhs: Operand::Tag(1),
-            rhs: Operand::Literal(Value::Int(10)),
+            lhs: IrOperand::Var(VarRef::Global(1)),
+            rhs: IrOperand::Literal(Value::Int(10)),
             op: CmpOp::Ne,
         }
     );
@@ -150,6 +153,7 @@ fn latch_program() -> Program {
             Tag::new(3, "latch", Value::Bool(false)),
             Tag::new(4, "ativo", Value::Bool(true)),
         ],
+        functions: vec![],
         rungs: vec![
             Rung {
                 id: 1,
@@ -264,11 +268,11 @@ fn new_operations_travel_in_load_ir_frame() {
         received.rungs[0].code,
         vec![
             Instr::LoadCompare {
-                lhs: Operand::Tag(1),
-                rhs: Operand::Literal(Value::Int(10)),
+                lhs: IrOperand::Var(VarRef::Global(1)),
+                rhs: IrOperand::Literal(Value::Int(10)),
                 op: CmpOp::Eq,
             },
-            Instr::StoreBool(2),
+            Instr::StoreBool(VarRef::Global(2)),
         ]
     );
 
@@ -296,4 +300,6 @@ fn catalog_specs_include_new_kinds() {
         spec_for(LadderElementKind::ResetBool).unwrap().operand_type,
         Some(DataType::Bool)
     );
+    assert_eq!(spec_for(LadderElementKind::Function).unwrap().alias, "CALL");
+    assert_eq!(spec_for(LadderElementKind::Return).unwrap().alias, "RET");
 }

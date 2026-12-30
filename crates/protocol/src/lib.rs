@@ -16,4 +16,7 @@ pub use message::{Envelope, ErrorKind, MAX_IR_BYTES, MAX_TAGS, Payload, Request,
 pub use target::{
     EspChip, EspOption, MODULES, TargetError, TargetSetup, chip_for_module,
 };
+pub use wire::{
+    FunctionId, MAX_FUNCTION_ARGS, TagId, RungId,
+};
 pub use version::PROTOCOL_VERSION;

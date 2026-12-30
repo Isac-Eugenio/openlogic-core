@@ -7,7 +7,7 @@
 use alloc::collections::BTreeMap;
 
 use core::cell::Cell;
-use core::sync::atomic::{AtomicU32, Ordering};
+use portable_atomic::{AtomicU32, Ordering};
 
 use crate::model::{Binding, DataType, TagId, TagWire, Value};
 

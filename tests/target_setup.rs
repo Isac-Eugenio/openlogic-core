@@ -102,6 +102,7 @@ fn target_travels_in_ir_and_codegen() {
     let program = Program {
         target: target.clone(),
         tags: vec![],
+        functions: vec![],
         rungs: vec![],
     };
     let ir = compile(&program).unwrap();
@@ -123,6 +124,7 @@ fn compile_rejects_invalid_target() {
             .with_option(EspOption::Wifi)
             .unwrap(),
         tags: vec![],
+        functions: vec![],
         rungs: vec![],
     };
     assert_eq!(

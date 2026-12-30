@@ -2,7 +2,9 @@ use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Operand, RungId, TagWire, TargetSetup};
+use crate::model::{
+    DataType, FunctionId, RungId, TagId, TagWire, TargetSetup, Value, MAX_FUNCTION_ARGS,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
@@ -15,25 +17,52 @@ pub enum CmpOp {
     Le = 5,
 }
 
+/// Referência de variável no IR: tag global ou slot local do frame atual.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VarRef {
+    Global(TagId),
+    Local(u16),
+}
+
+/// Operando do IR: variável (global/local) ou literal.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum IrOperand {
+    Var(VarRef),
+    Literal(Value),
+}
+
 /// Instruções de máquina de pilha booleana.
 /// O scan avalia cada rung deixando no máximo um valor na pilha.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Instr {
-    LoadBool(crate::model::TagId),
-    LoadNot(crate::model::TagId),
+    LoadBool(VarRef),
+    LoadNot(VarRef),
     LoadCompare {
-        lhs: Operand,
-        rhs: Operand,
+        lhs: IrOperand,
+        rhs: IrOperand,
         op: CmpOp,
     },
     And,
     Or,
-    StoreBool(crate::model::TagId),
+    /// Duplica o topo da pilha (permite várias ações compartilharem o mesmo power flow).
+    Dup,
+    StoreBool(VarRef),
     /// Se o topo da pilha for `true`, força a tag a `true`; senão mantém o estado.
-    SetBool(crate::model::TagId),
-    /// Se o topo da pilha for `true`, restaura a tag ao valor inicial do programa;
+    SetBool(VarRef),
+    /// Se o topo da pilha for `true`, restaura a variável ao valor inicial
+    /// (tag global: valor do programa; local/parâmetro: valor do início da chamada);
     /// senão mantém o estado.
-    ResetBool(crate::model::TagId),
+    ResetBool(VarRef),
+    /// Ação de rung: se o topo da pilha for `true`, chama a função. `dest` recebe
+    /// o retorno quando a função retorna `Some(value)`; se retornar `None`, fica inalterado.
+    Call {
+        function: FunctionId,
+        args: heapless::Vec<IrOperand, MAX_FUNCTION_ARGS>,
+        dest: Option<VarRef>,
+    },
+    /// Ação de rung: se o topo da pilha for `true`, encerra a função retornando
+    /// o valor do operando (ou `None`, quando não há operando).
+    Return(Option<IrOperand>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,11 +71,24 @@ pub struct RungCode {
     pub code: Vec<Instr>,
 }
 
-/// Programa pronto para executar ou gerar código: autocontido (tags + código).
+/// Função compilada. Slots `0..param_types.len()` são parâmetros; os demais são
+/// locais inicializados com `locals[i]` a cada chamada.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FunctionCode {
+    pub id: FunctionId,
+    pub name: heapless::String<32>,
+    pub return_type: Option<DataType>,
+    pub param_types: Vec<DataType>,
+    pub locals: Vec<Value>,
+    pub rungs: Vec<RungCode>,
+}
+
+/// Programa pronto para executar ou gerar código: autocontido (tags + funções + código).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IrProgram {
     pub target: TargetSetup,
     pub tags: Vec<TagWire>,
+    pub functions: Vec<FunctionCode>,
     pub rungs: Vec<RungCode>,
 }
 
@@ -59,3 +101,4 @@ impl IrProgram {
         postcard::from_bytes(bytes)
     }
 }
+

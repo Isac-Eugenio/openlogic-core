@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{Binding, DataType, GpioConfig, TagId, Value};
 
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TagError {
     TypeMismatch { expected: DataType, got: DataType },
@@ -17,6 +18,12 @@ pub struct Tag {
     pub data_type: DataType,
     pub value: Value,
     pub binding: Option<Binding>,
+}
+
+impl Default for Tag {
+    fn default() -> Self {
+        Self::new(0, "", Value::Bool(false))
+    }
 }
 
 impl Tag {
@@ -35,9 +42,59 @@ impl Tag {
         self
     }
 
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
     pub fn gpio(id: TagId, name: impl Into<String>, config: GpioConfig) -> Self {
         Self::new(id, name, Value::Bool(false))
             .with_binding(Binding::Gpio(config))
+    }
+
+    pub fn id(&self) -> TagId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn set_name(&mut self, name: impl Into<String>) {
+        self.name = name.into();
+    }
+
+    pub fn data_type(&self) -> DataType {
+        self.data_type
+    }
+
+    pub fn value(&self) -> Value {
+        self.value
+    }
+
+    pub fn binding(&self) -> Option<Binding> {
+        self.binding
+    }
+
+    pub fn binding_mut(&mut self) -> Option<&mut Binding> {
+        self.binding.as_mut()
+    }
+
+    pub fn set_binding(&mut self, binding: Binding) {
+        self.binding = Some(binding);
+    }
+
+    pub fn clear_binding(&mut self) {
+        self.binding = None;
+    }
+
+    pub fn has_binding(&self) -> bool {
+        self.binding.is_some()
+    }
+
+    pub fn without_binding(mut self) -> Self {
+        self.binding = None;
+        self
     }
 
     pub fn set_value(&mut self, value: Value) -> Result<(), TagError> {

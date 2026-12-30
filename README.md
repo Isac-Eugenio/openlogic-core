@@ -13,7 +13,7 @@ crates/
 
 tests/          testes de integração (protocolo, scan cycle, GPIO, seqlock, target)
 examples/       programas de exemplo
-firmware/       futuro binário esp-hal (só protocol + core::{ir,runtime})
+firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPIO)
 ```
 
 A IDE (egui/eframe) fica em `openlogic_studio` e fala com este core apenas por

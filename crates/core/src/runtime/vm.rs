@@ -1,9 +1,15 @@
 //! Interpretador de scan cíclico sobre o IR.
-//! Não possui valores: lê e escreve através de `TagBackend`.
+//! Não possui valores: lê e escreve através de `TagBackend` (globais) e de um
+//! frame temporário para parâmetros/locais das funções.
 
-use crate::ir::{CmpOp, Instr, IrProgram};
-use crate::model::{Operand, TagId, Value};
+use alloc::vec::Vec;
+
+use crate::ir::{CmpOp, Instr, IrOperand, IrProgram, VarRef};
+use crate::model::{FunctionId, TagId, Value, MAX_FUNCTION_ARGS};
 use crate::runtime::{TagBackend, TagError};
+
+/// Profundidade máxima de chamadas de função (sem recursão; proteção extra).
+pub const MAX_CALL_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VmError {
@@ -11,6 +17,10 @@ pub enum VmError {
     StackOverflow,
     UnknownTag(TagId),
     TypeMismatch,
+    UnknownFunction(FunctionId),
+    CallDepthExceeded,
+    LocalOutsideFunction,
+    ReturnOutsideFunction,
 }
 
 impl From<TagError> for VmError {
@@ -27,19 +37,43 @@ fn push(stack: &mut heapless::Vec<bool, 8>, value: bool) -> Result<(), VmError> 
     stack.push(value).map_err(|_| VmError::StackOverflow)
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Frame {
+    base: usize,
+    slots: usize,
+}
+
+enum Outcome {
+    Normal,
+    Returned(Option<Value>),
+}
+
 #[derive(Debug, Clone)]
 pub struct Vm {
     ir: IrProgram,
     scan: u32,
     running: bool,
+    frames: Vec<Frame>,
+    locals: Vec<Value>,
+    initials: Vec<Value>,
 }
 
 impl Vm {
     pub fn new(ir: IrProgram) -> Self {
+        let max_slots = ir
+            .functions
+            .iter()
+            .map(|function| function.param_types.len() + function.locals.len())
+            .max()
+            .unwrap_or(0);
+        let capacity = max_slots.saturating_mul(MAX_CALL_DEPTH);
         Self {
             ir,
             scan: 0,
             running: false,
+            frames: Vec::with_capacity(MAX_CALL_DEPTH),
+            locals: Vec::with_capacity(capacity),
+            initials: Vec::with_capacity(capacity),
         }
     }
 
@@ -67,77 +101,283 @@ impl Vm {
         result
     }
 
-    /// Avalia todos os rungs em ordem, sem mexer no seqlock
+    /// Avalia todos os rungs da main em ordem, sem mexer no seqlock
     /// (usado por `ScanCycle`, que envolve o ciclo inteiro).
     pub fn eval_rungs<B: TagBackend>(&mut self, tags: &B) -> Result<(), VmError> {
-        for rung in &self.ir.rungs {
-            let mut stack: heapless::Vec<bool, 8> = heapless::Vec::new();
-            for instr in &rung.code {
-                match *instr {
-                    Instr::LoadBool(id) => push(&mut stack, bool_of(tags, id)?)?,
-                    Instr::LoadNot(id) => push(&mut stack, !bool_of(tags, id)?)?,
-                    Instr::LoadCompare { lhs, rhs, op } => {
-                        let result = compare(lhs, rhs, op, tags)?;
-                        push(&mut stack, result)?;
-                    }
-                    Instr::And => {
-                        let b = stack.pop().ok_or(VmError::StackUnderflow)?;
-                        let a = stack.pop().ok_or(VmError::StackUnderflow)?;
-                        push(&mut stack, a && b)?;
-                    }
-                    Instr::Or => {
-                        let b = stack.pop().ok_or(VmError::StackUnderflow)?;
-                        let a = stack.pop().ok_or(VmError::StackUnderflow)?;
-                        push(&mut stack, a || b)?;
-                    }
-                    Instr::StoreBool(id) => {
-                        let value = stack.pop().ok_or(VmError::StackUnderflow)?;
-                        tags.set(id, Value::Bool(value))?;
-                    }
-                    Instr::SetBool(id) => {
-                        if stack.pop().ok_or(VmError::StackUnderflow)? {
-                            tags.set(id, Value::Bool(true))?;
-                        }
-                    }
-                    Instr::ResetBool(id) => {
-                        if stack.pop().ok_or(VmError::StackUnderflow)? {
-                            let initial = tags.initial(id).ok_or(VmError::UnknownTag(id))?;
-                            if !matches!(initial, Value::Bool(_)) {
-                                return Err(VmError::TypeMismatch);
-                            }
-                            tags.set(id, initial)?;
-                        }
-                    }
-                }
-            }
+        let mut machine = Machine {
+            ir: &self.ir,
+            frames: &mut self.frames,
+            locals: &mut self.locals,
+            initials: &mut self.initials,
+        };
+        match machine.eval_program(tags)? {
+            Outcome::Normal => {}
+            Outcome::Returned(_) => return Err(VmError::ReturnOutsideFunction),
         }
         self.scan = self.scan.wrapping_add(1);
         Ok(())
     }
 }
 
-fn bool_of<B: TagBackend>(tags: &B, id: TagId) -> Result<bool, VmError> {
-    match tags.get(id).ok_or(VmError::UnknownTag(id))? {
-        Value::Bool(b) => Ok(b),
-        _ => Err(VmError::TypeMismatch),
+struct Machine<'a> {
+    ir: &'a IrProgram,
+    frames: &'a mut Vec<Frame>,
+    locals: &'a mut Vec<Value>,
+    initials: &'a mut Vec<Value>,
+}
+
+impl<'a> Machine<'a> {
+    fn eval_program<B: TagBackend>(&mut self, tags: &B) -> Result<Outcome, VmError> {
+        let ir = self.ir;
+        for rung in &ir.rungs {
+            match self.eval_rung_code(&rung.code, tags)? {
+                Outcome::Normal => {}
+                returned => return Ok(returned),
+            }
+        }
+        Ok(Outcome::Normal)
+    }
+
+    fn eval_rung_code<B: TagBackend>(
+        &mut self,
+        code: &[Instr],
+        tags: &B,
+    ) -> Result<Outcome, VmError> {
+        let mut stack: heapless::Vec<bool, 8> = heapless::Vec::new();
+        for instr in code {
+            match instr {
+                Instr::LoadBool(var) => push(&mut stack, self.bool_of(*var, tags)?)?,
+                Instr::LoadNot(var) => push(&mut stack, !self.bool_of(*var, tags)?)?,
+                Instr::LoadCompare { lhs, rhs, op } => {
+                    let result = self.compare(*lhs, *rhs, *op, tags)?;
+                    push(&mut stack, result)?;
+                }
+                Instr::And => {
+                    let b = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    let a = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    push(&mut stack, a && b)?;
+                }
+                Instr::Or => {
+                    let b = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    let a = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    push(&mut stack, a || b)?;
+                }
+                Instr::Dup => {
+                    let top = *stack.last().ok_or(VmError::StackUnderflow)?;
+                    push(&mut stack, top)?;
+                }
+                Instr::StoreBool(var) => {
+                    let value = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    self.set_var(*var, Value::Bool(value), tags)?;
+                }
+                Instr::SetBool(var) => {
+                    if stack.pop().ok_or(VmError::StackUnderflow)? {
+                        self.set_var(*var, Value::Bool(true), tags)?;
+                    }
+                }
+                Instr::ResetBool(var) => {
+                    if stack.pop().ok_or(VmError::StackUnderflow)? {
+                        let initial = self.initial_of(*var, tags)?;
+                        if !matches!(initial, Value::Bool(_)) {
+                            return Err(VmError::TypeMismatch);
+                        }
+                        self.set_var(*var, initial, tags)?;
+                    }
+                }
+                Instr::Call {
+                    function,
+                    args,
+                    dest,
+                } => {
+                    let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    if enabled {
+                        let mut values: heapless::Vec<Value, MAX_FUNCTION_ARGS> = heapless::Vec::new();
+                        for arg in args {
+                            let value = self.resolve_operand(*arg, tags)?;
+                            values.push(value).map_err(|_| VmError::StackOverflow)?;
+                        }
+                        let returned = self.call_function(*function, &values, tags)?;
+                        if let (Some(dest), Some(value)) = (*dest, returned) {
+                            self.set_var(dest, value, tags)?;
+                        }
+                    }
+                }
+                Instr::Return(value) => {
+                    let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    if enabled {
+                        if self.frames.is_empty() {
+                            return Err(VmError::ReturnOutsideFunction);
+                        }
+                        let returned = match *value {
+                            Some(operand) => Some(self.resolve_operand(operand, tags)?),
+                            None => None,
+                        };
+                        return Ok(Outcome::Returned(returned));
+                    }
+                }
+            }
+        }
+        Ok(Outcome::Normal)
+    }
+
+    fn call_function<B: TagBackend>(
+        &mut self,
+        function_id: FunctionId,
+        args: &[Value],
+        tags: &B,
+    ) -> Result<Option<Value>, VmError> {
+        let ir = self.ir;
+        let function_index = ir
+            .functions
+            .iter()
+            .position(|function| function.id == function_id)
+            .ok_or(VmError::UnknownFunction(function_id))?;
+        if self.frames.len() >= MAX_CALL_DEPTH {
+            return Err(VmError::CallDepthExceeded);
+        }
+        let function = &ir.functions[function_index];
+        if args.len() != function.param_types.len() {
+            return Err(VmError::TypeMismatch);
+        }
+
+        let base = self.locals.len();
+        let slots = function.param_types.len() + function.locals.len();
+        for &value in args {
+            self.locals.push(value);
+            self.initials.push(value);
+        }
+        for &value in &function.locals {
+            self.locals.push(value);
+            self.initials.push(value);
+        }
+        self.frames.push(Frame { base, slots });
+
+        let mut outcome = Outcome::Normal;
+        for rung in &function.rungs {
+            match self.eval_rung_code(&rung.code, tags) {
+                Ok(Outcome::Normal) => {}
+                Ok(returned) => {
+                    outcome = returned;
+                    break;
+                }
+                Err(err) => {
+                    self.cleanup_frame(base);
+                    return Err(err);
+                }
+            }
+        }
+        self.cleanup_frame(base);
+        Ok(match outcome {
+            Outcome::Normal => None,
+            Outcome::Returned(value) => value,
+        })
+    }
+
+    fn cleanup_frame(&mut self, base: usize) {
+        self.locals.truncate(base);
+        self.initials.truncate(base);
+        self.frames.pop();
+    }
+
+    fn current_frame(&self) -> Result<Frame, VmError> {
+        self.frames
+            .last()
+            .copied()
+            .ok_or(VmError::LocalOutsideFunction)
+    }
+
+    fn local_index(&self, slot: u16) -> Result<usize, VmError> {
+        let frame = self.current_frame()?;
+        if slot as usize >= frame.slots {
+            return Err(VmError::LocalOutsideFunction);
+        }
+        Ok(frame.base + slot as usize)
+    }
+
+    fn read_local(&self, slot: u16) -> Result<Value, VmError> {
+        let index = self.local_index(slot)?;
+        self.locals
+            .get(index)
+            .copied()
+            .ok_or(VmError::LocalOutsideFunction)
+    }
+
+    fn write_local(&mut self, slot: u16, value: Value) -> Result<(), VmError> {
+        let index = self.local_index(slot)?;
+        let target = self
+            .locals
+            .get_mut(index)
+            .ok_or(VmError::LocalOutsideFunction)?;
+        *target = value;
+        Ok(())
+    }
+
+    fn initial_local(&self, slot: u16) -> Result<Value, VmError> {
+        let index = self.local_index(slot)?;
+        self.initials
+            .get(index)
+            .copied()
+            .ok_or(VmError::LocalOutsideFunction)
+    }
+
+    fn get_var<B: TagBackend>(&self, var: VarRef, tags: &B) -> Result<Value, VmError> {
+        match var {
+            VarRef::Global(id) => tags.get(id).ok_or(VmError::UnknownTag(id)),
+            VarRef::Local(slot) => self.read_local(slot),
+        }
+    }
+
+    fn set_var<B: TagBackend>(
+        &mut self,
+        var: VarRef,
+        value: Value,
+        tags: &B,
+    ) -> Result<(), VmError> {
+        match var {
+            VarRef::Global(id) => tags.set(id, value).map_err(VmError::from),
+            VarRef::Local(slot) => self.write_local(slot, value),
+        }
+    }
+
+    fn initial_of<B: TagBackend>(&self, var: VarRef, tags: &B) -> Result<Value, VmError> {
+        match var {
+            VarRef::Global(id) => tags.initial(id).ok_or(VmError::UnknownTag(id)),
+            VarRef::Local(slot) => self.initial_local(slot),
+        }
+    }
+
+    fn bool_of<B: TagBackend>(&self, var: VarRef, tags: &B) -> Result<bool, VmError> {
+        match self.get_var(var, tags)? {
+            Value::Bool(value) => Ok(value),
+            _ => Err(VmError::TypeMismatch),
+        }
+    }
+
+    fn resolve_operand<B: TagBackend>(
+        &self,
+        operand: IrOperand,
+        tags: &B,
+    ) -> Result<Value, VmError> {
+        match operand {
+            IrOperand::Literal(value) => Ok(value),
+            IrOperand::Var(var) => self.get_var(var, tags),
+        }
+    }
+
+    fn compare<B: TagBackend>(
+        &self,
+        lhs: IrOperand,
+        rhs: IrOperand,
+        op: CmpOp,
+        tags: &B,
+    ) -> Result<bool, VmError> {
+        let a = self.resolve_operand(lhs, tags)?;
+        let b = self.resolve_operand(rhs, tags)?;
+        compare_values(a, b, op)
     }
 }
 
-fn resolve<B: TagBackend>(operand: Operand, tags: &B) -> Result<Value, VmError> {
-    match operand {
-        Operand::Literal(value) => Ok(value),
-        Operand::Tag(id) => tags.get(id).ok_or(VmError::UnknownTag(id)),
-    }
-}
-
-fn compare<B: TagBackend>(
-    lhs: Operand,
-    rhs: Operand,
-    op: CmpOp,
-    tags: &B,
-) -> Result<bool, VmError> {
-    let a = resolve(lhs, tags)?;
-    let b = resolve(rhs, tags)?;
+fn compare_values(a: Value, b: Value, op: CmpOp) -> Result<bool, VmError> {
     match (a, b) {
         (Value::Bool(a), Value::Bool(b)) => Ok(match op {
             CmpOp::Eq => a == b,

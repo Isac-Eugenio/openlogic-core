@@ -3,4 +3,6 @@
 
 pub mod instr;
 
-pub use instr::{CmpOp, Instr, IrProgram, RungCode};
+pub use instr::{
+    CmpOp, FunctionCode, Instr, IrOperand, IrProgram, RungCode, VarRef,
+};

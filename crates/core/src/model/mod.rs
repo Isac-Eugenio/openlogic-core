@@ -5,15 +5,19 @@
 
 pub use logic_protocol::target::{EspChip, EspOption, TargetError, TargetSetup};
 pub use logic_protocol::wire::{
-    Binding, DataType, GpioConfig, Language, LadderElementKind, OperandWire as Operand,
-    PinDirection, PinPull, RungId, TagId, TagWire, Value,
+    Binding, DataType, FunctionId, GpioConfig, Language, LadderElementKind, MAX_FUNCTION_ARGS,
+    OperandWire as Operand, PinDirection, PinPull, RungId, TagId, TagWire, Value,
 };
 
 pub mod element;
+pub mod error;
+pub mod function;
 pub mod language;
 pub mod program;
 pub mod tag;
 
 pub use element::Element;
+pub use error::ModelError;
+pub use function::{Function, Local, Param};
 pub use program::{Program, Rung};
 pub use tag::{Tag, TagError};
