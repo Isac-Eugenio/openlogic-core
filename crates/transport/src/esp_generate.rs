@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output};
 
-use logic_core::codegen::esp_generate;
-use logic_protocol::{TargetError, TargetSetup};
+use openlogic_core::codegen::esp_generate;
+use openlogic_protocol::{TargetError, TargetSetup};
 
 #[derive(Debug)]
 pub enum RunError {

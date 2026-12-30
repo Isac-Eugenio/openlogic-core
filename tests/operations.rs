@@ -1,13 +1,13 @@
-use logic_core::compile::{CompileError, compile};
-use logic_core::ir::{CmpOp, Instr, IrOperand, IrProgram, VarRef};
-use logic_core::model::language::spec_for;
-use logic_core::model::{
+use openlogic_core::compile::{CompileError, compile};
+use openlogic_core::ir::{CmpOp, Instr, IrOperand, IrProgram, VarRef};
+use openlogic_core::model::language::spec_for;
+use openlogic_core::model::{
     DataType, Element, GpioConfig, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup,
     Value,
 };
-use logic_core::runtime::{GpioIo, ScanCycle};
-use logic_core::service::{CoreService, Service};
-use logic_protocol::{Envelope, FrameDecoder, FrameEncoder, Payload, Request, Response};
+use openlogic_core::runtime::{GpioIo, ScanCycle};
+use openlogic_core::service::{CoreService, Service};
+use openlogic_protocol::{Envelope, FrameDecoder, FrameEncoder, Payload, Request, Response};
 
 fn el(kind: LadderElementKind, operand: Operand, rhs: Option<Operand>) -> Element {
     Element {
@@ -188,7 +188,7 @@ fn set_bool_latches_and_reset_bool_restores_initial_value() {
 
     // SET conduz: latch vira true e permanece quando o comando cai.
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 1,
             value: Value::Bool(true),
         })
@@ -197,7 +197,7 @@ fn set_bool_latches_and_reset_bool_restores_initial_value() {
     assert_eq!(rt.tags.get(3), Some(Value::Bool(true)));
 
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 1,
             value: Value::Bool(false),
         })
@@ -208,13 +208,13 @@ fn set_bool_latches_and_reset_bool_restores_initial_value() {
     // RST conduz: latch volta ao valor inicial (false) e "ativo" volta ao seu
     // valor inicial (true), provando que RST não é "sempre false".
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 4,
             value: Value::Bool(false),
         })
         .unwrap();
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 2,
             value: Value::Bool(true),
         })
@@ -225,13 +225,13 @@ fn set_bool_latches_and_reset_bool_restores_initial_value() {
 
     // Com RST inativo, mudanças externas continuam retidas.
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 2,
             value: Value::Bool(false),
         })
         .unwrap();
     rt.mailbox
-        .enqueue(logic_core::runtime::Command::SetTag {
+        .enqueue(openlogic_core::runtime::Command::SetTag {
             id: 4,
             value: Value::Bool(false),
         })

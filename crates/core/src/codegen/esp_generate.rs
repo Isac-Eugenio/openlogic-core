@@ -1,14 +1,14 @@
 //! Construção do comando `esp-generate` a partir do `TargetSetup` do core.
 //!
 //! A geração do comando é `no_std` (testável no desktop e no core). A execução
-//! fica no lado host (`logic-transport::esp_generate::run`), passando argv direto
+//! fica no lado host (`openlogic-transport::esp_generate::run`), passando argv direto
 //! ao processo — sem concatenar numa linha de shell.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use logic_protocol::{TargetError, TargetSetup};
+use openlogic_protocol::{TargetError, TargetSetup};
 
 pub const BIN: &str = "esp-generate";
 

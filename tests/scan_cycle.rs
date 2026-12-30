@@ -1,12 +1,12 @@
 use std::cell::RefCell;
 
-use logic_core::codegen::generate_rust;
-use logic_core::compile::{CompileError, compile};
-use logic_core::model::{
+use openlogic_core::codegen::generate_rust;
+use openlogic_core::compile::{CompileError, compile};
+use openlogic_core::model::{
     Binding, DataType, Element, GpioConfig, LadderElementKind, Operand, PinDirection, PinPull,
     Program, Rung, Tag, TargetSetup, Value,
 };
-use logic_core::runtime::{Command, GpioIo, ScanCycle, SharedTags, TagBackend};
+use openlogic_core::runtime::{Command, GpioIo, ScanCycle, SharedTags, TagBackend};
 
 fn gpio_program() -> Program {
     let btn = GpioConfig::new(6)
@@ -100,7 +100,7 @@ fn shared_tags_roundtrip_all_value_types() {
     ];
     let wire: Vec<_> = tags
         .iter()
-        .map(|t| logic_protocol::wire::TagWire {
+        .map(|t| openlogic_protocol::wire::TagWire {
             id: t.id,
             name: heapless::String::<32>::try_from(t.name.as_str()).unwrap(),
             data_type: t.data_type,

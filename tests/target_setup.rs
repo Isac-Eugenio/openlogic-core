@@ -1,8 +1,8 @@
-use logic_core::codegen::esp_generate::{args, command_string, valid_project_name};
-use logic_core::codegen::generate_rust;
-use logic_core::compile::{CompileError, compile};
-use logic_core::ir::IrProgram;
-use logic_core::model::{EspChip, EspOption, Program, TargetError, TargetSetup};
+use openlogic_core::codegen::esp_generate::{args, command_string, valid_project_name};
+use openlogic_core::codegen::generate_rust;
+use openlogic_core::compile::{CompileError, compile};
+use openlogic_core::ir::IrProgram;
+use openlogic_core::model::{EspChip, EspOption, Program, TargetError, TargetSetup};
 
 #[test]
 fn wifi_command_includes_implicit_dependencies() {

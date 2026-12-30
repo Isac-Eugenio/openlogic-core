@@ -1,11 +1,11 @@
 [package]
-name = "logic-core"
+name = "openlogic-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
-logic-protocol = { path = "../protocol" }
+openlogic-protocol = { path = "../protocol" }
 serde.workspace = true
 postcard.workspace = true
 heapless = { workspace = true, features = ["portable-atomic"] }

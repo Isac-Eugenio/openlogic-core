@@ -268,7 +268,7 @@ impl TargetSetup {
             EspOption::Wokwi,
         ];
         let mut sorted: Vec<EspOption, 16> = Vec::new();
-        // Dependências implícitas do `esp-generate` + `alloc` (exigido pelo logic-core).
+        // Dependências implícitas do `esp-generate` + `alloc` (exigido pelo openlogic-core).
         let mut effective = out.options.clone();
         let mut add = |opt: EspOption| -> Result<(), TargetError> {
             if !effective.contains(&opt) {

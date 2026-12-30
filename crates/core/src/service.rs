@@ -1,7 +1,7 @@
 //! Ponto único de entrada/saída do core: `Envelope` entra, `Envelope` sai.
 //! Permite testar o core inteiro sem serial, sem UI e sem ESP32.
 
-use logic_protocol::{Envelope, ErrorKind, MAX_IR_BYTES, MAX_TAGS, Payload, Request, Response};
+use openlogic_protocol::{Envelope, ErrorKind, MAX_IR_BYTES, MAX_TAGS, Payload, Request, Response};
 
 use crate::ir::IrProgram;
 use crate::runtime::{TagStore, Vm};
@@ -37,7 +37,7 @@ impl Service {
     fn handle_request(&mut self, req: Request) -> Envelope {
         match req {
             Request::Ping => Self::respond(Payload::Response(Response::Pong {
-                version: logic_protocol::PROTOCOL_VERSION,
+                version: openlogic_protocol::PROTOCOL_VERSION,
             })),
             Request::LoadIr { bytes } => {
                 let Ok(ir) = IrProgram::from_bytes(&bytes) else {

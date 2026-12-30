@@ -112,7 +112,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
 
     // Limite alinhado ao buffer de fio do protocolo.
     if postcard::to_allocvec(&ir)
-        .map_or(true, |bytes| bytes.len() > logic_protocol::MAX_IR_BYTES)
+        .map_or(true, |bytes| bytes.len() > openlogic_protocol::MAX_IR_BYTES)
     {
         return Err(CompileError::ProgramTooLarge);
     }

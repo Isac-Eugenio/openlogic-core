@@ -3,8 +3,8 @@
 //! Os sprites/máscaras de 96x96 ficam na IDE, não aqui: o core só conhece
 //! a semântica dos elementos e dos tags.
 
-pub use logic_protocol::target::{EspChip, EspOption, TargetError, TargetSetup};
-pub use logic_protocol::wire::{
+pub use openlogic_protocol::target::{EspChip, EspOption, TargetError, TargetSetup};
+pub use openlogic_protocol::wire::{
     Binding, DataType, FunctionId, GpioConfig, Language, LadderElementKind, MAX_ELEMENT_ARGS,
     MAX_FUNCTION_ARGS, OperandWire as Operand, PinDirection, PinPull, RungId, TagId, TagWire,
     Value,

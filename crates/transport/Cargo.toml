@@ -1,14 +1,14 @@
 [package]
-name = "logic-transport"
+name = "openlogic-transport"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [features]
 default = []
-desktop = ["dep:serialport", "dep:logic-core", "dep:logic-protocol"]
+desktop = ["dep:serialport", "dep:openlogic-core", "dep:openlogic-protocol"]
 
 [dependencies]
-logic-protocol = { path = "../protocol", optional = true }
-logic-core = { path = "../core", optional = true }
+openlogic-protocol = { path = "../protocol", optional = true }
+openlogic-core = { path = "../core", optional = true }
 serialport = { workspace = true, optional = true }

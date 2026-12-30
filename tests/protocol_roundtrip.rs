@@ -1,7 +1,7 @@
-use logic_core::compile::compile;
-use logic_core::model::{Element, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup, Value};
-use logic_core::service::{CoreService, Service};
-use logic_protocol::{
+use openlogic_core::compile::compile;
+use openlogic_core::model::{Element, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup, Value};
+use openlogic_core::service::{CoreService, Service};
+use openlogic_protocol::{
     Envelope, ErrorKind, FrameDecoder, FrameEncoder, Payload, Request, Response,
 };
 

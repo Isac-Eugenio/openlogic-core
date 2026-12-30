@@ -1,5 +1,5 @@
 [package]
-name = "logic-protocol"
+name = "openlogic-protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

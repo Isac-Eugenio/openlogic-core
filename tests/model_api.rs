@@ -1,4 +1,4 @@
-use logic_core::model::{
+use openlogic_core::model::{
     DataType, Element, Function, LadderElementKind, Local, ModelError, Operand, Param, Program,
     Rung, Tag, Value,
 };
@@ -11,20 +11,20 @@ fn program_constructors_and_target() {
     assert!(program.functions().is_empty());
     assert!(program.rungs().is_empty());
 
-    let program = Program::with_target(logic_core::model::TargetSetup::new(
-        logic_core::model::EspChip::Esp32s3,
+    let program = Program::with_target(openlogic_core::model::TargetSetup::new(
+        openlogic_core::model::EspChip::Esp32s3,
     ));
-    assert_eq!(program.target().chip, logic_core::model::EspChip::Esp32s3);
+    assert_eq!(program.target().chip, openlogic_core::model::EspChip::Esp32s3);
 
     let mut program = program;
     program
-        .set_target(logic_core::model::TargetSetup::default());
+        .set_target(openlogic_core::model::TargetSetup::default());
     assert_eq!(
         program.target().chip,
-        logic_core::model::EspChip::Esp32c3
+        openlogic_core::model::EspChip::Esp32c3
     );
-    program.target_mut().chip = logic_core::model::EspChip::Esp32c6;
-    assert_eq!(program.target().chip, logic_core::model::EspChip::Esp32c6);
+    program.target_mut().chip = openlogic_core::model::EspChip::Esp32c6;
+    assert_eq!(program.target().chip, openlogic_core::model::EspChip::Esp32c6);
 }
 
 #[test]

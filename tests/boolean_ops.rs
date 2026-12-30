@@ -1,20 +1,20 @@
-use logic_core::compile::{CompileError, compile};
-use logic_core::ir::{Instr, VarRef};
-use logic_core::model::language::spec_for;
-use logic_core::model::{
+use openlogic_core::compile::{CompileError, compile};
+use openlogic_core::ir::{Instr, VarRef};
+use openlogic_core::model::language::spec_for;
+use openlogic_core::model::{
     DataType, Element, Function, LadderElementKind, Local, Operand, Param, Program, Rung, Tag,
     TargetSetup, Value,
 };
-use logic_core::runtime::{GpioIo, ScanCycle};
+use openlogic_core::runtime::{GpioIo, ScanCycle};
 
 struct NoIo;
 
 impl GpioIo for NoIo {
-    fn read(&self, _: logic_core::model::GpioConfig) -> bool {
+    fn read(&self, _: openlogic_core::model::GpioConfig) -> bool {
         false
     }
 
-    fn write(&mut self, _: logic_core::model::GpioConfig, _: bool) {}
+    fn write(&mut self, _: openlogic_core::model::GpioConfig, _: bool) {}
 }
 
 fn bool_program(condition: Element) -> Program {

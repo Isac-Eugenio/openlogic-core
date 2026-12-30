@@ -2,7 +2,7 @@
 //!
 //! `no_std + alloc`: sem UI, sem I/O e sem runtime assíncrono. Compila para o
 //! desktop (testes, IDE local) e para o ESP32 (firmware que interpreta o IR).
-//! A fronteira de bytes é `logic_protocol::Envelope`.
+//! A fronteira de bytes é `openlogic_protocol::Envelope`.
 
 #![no_std]
 

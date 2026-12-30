@@ -8,7 +8,7 @@ use crate::ir::IrProgram;
 use crate::model::{Binding, PinDirection, PinPull};
 
 pub fn generate_rust(ir: &IrProgram) -> String {
-    let mut out = String::from("// Gerado pelo logic-core a partir do IR.\n");
+    let mut out = String::from("// Gerado pelo openlogic-core a partir do IR.\n");
     out.push_str("// Não editar à mão: regenerate a partir do projeto.\n");
     out.push_str(&format!(
         "// Alvo: {}{}\n\n",
@@ -21,7 +21,7 @@ pub fn generate_rust(ir: &IrProgram) -> String {
     ));
 
     out.push_str("pub mod setup {\n");
-    out.push_str("    use logic_protocol::wire::{GpioConfig, PinDirection, PinPull};\n\n");
+    out.push_str("    use openlogic_protocol::wire::{GpioConfig, PinDirection, PinPull};\n\n");
     out.push_str(&format!(
         "    pub const TAG_COUNT: usize = {};\n",
         ir.tags.len()
@@ -43,13 +43,13 @@ pub fn generate_rust(ir: &IrProgram) -> String {
     out.push_str("}\n\n");
 
     out.push_str("pub mod main {\n");
-    out.push_str("    use logic_core::runtime::ScanCycle;\n\n");
+    out.push_str("    use openlogic_core::runtime::ScanCycle;\n\n");
     out.push_str(&format!(
         "    pub type Rt = ScanCycle<{}>;\n\n",
         ir.tags.len().max(1)
     ));
     out.push_str("    /// Um ciclo de scan: mailbox -> input image -> rungs -> output image.\n");
-    out.push_str("    pub fn run(rt: &mut Rt, io: &mut impl logic_core::runtime::GpioIo) {\n");
+    out.push_str("    pub fn run(rt: &mut Rt, io: &mut impl openlogic_core::runtime::GpioIo) {\n");
     out.push_str("        // TODO: emitir as instruções dos rungs do IR aqui.\n");
     out.push_str("        let _ = rt.run_once(io);\n");
     out.push_str("    }\n");

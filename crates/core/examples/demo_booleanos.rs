@@ -1,11 +1,11 @@
-use logic_core::{
+use openlogic_core::{
     compile::compile,
     model::{
         Element, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup, Value,
     },
     service::{CoreService, Service},
 };
-use logic_protocol::{Envelope, Payload, Request, Response};
+use openlogic_protocol::{Envelope, Payload, Request, Response};
 
 fn show(label: &str, env: Envelope) {
     let Payload::Response(Response::Snapshot { scan, tags }) = env.payload else {

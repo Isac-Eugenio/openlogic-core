@@ -1,4 +1,4 @@
-# logic-core
+# openlogic-core
 
 Núcleo do OpenLogic Studio: modelo de programas, compilação para IR, interpretador de
 scan cíclico, geração de código e comunicação com o ESP32 via postcard + COBS.
@@ -16,7 +16,7 @@ examples/       programas de exemplo
 firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPIO)
 ```
 
-A IDE (egui/eframe) fica em `openlogic_studio` e fala com este core apenas por
+A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
 `protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 4`).
 
 ## Setup do alvo (`esp-generate`)
@@ -31,8 +31,8 @@ A IDE (egui/eframe) fica em `openlogic_studio` e fala com este core apenas por
 `TargetSetup::normalized()` valida incompatibilidades e completa dependências
 implícitas (ex.: `wifi` → `unstable-hal`, `embassy`, `alloc`). A partir disso:
 
-- `logic_core::codegen::esp_generate::args()` / `command_string()` montam o comando;
-- `logic_transport::esp_generate::run()` executa `esp-generate` passando argv direto
+- `openlogic_core::codegen::esp_generate::args()` / `command_string()` montam o comando;
+- `openlogic_transport::esp_generate::run()` executa `esp-generate` passando argv direto
   ao processo (sem shell), criando `<output_dir>/<project_name>`.
 
 Exemplo gerado:
