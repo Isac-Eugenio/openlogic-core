@@ -2,10 +2,10 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::ir::{CmpOp, FunctionCode, Instr, IrOperand, IrProgram, RungCode, VarRef};
+use crate::ir::{CmpOp, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, VarRef};
 use crate::model::{
     Binding, DataType, Element, Function, FunctionId, LadderElementKind, Operand, Program, Rung,
-    TagId, TagWire, TargetError, Value, MAX_FUNCTION_ARGS,
+    TagId, TagWire, TargetError, Value, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,10 @@ pub enum CompileError {
     ReturnTypeMismatch { expected: DataType, got: DataType },
     CallDestinationTypeMismatch { expected: DataType, got: DataType },
     CallDestinationMustBeVariable,
+    MathArgumentCount { expected: usize, got: usize },
+    MathTypeMismatch { index: usize, expected: DataType, got: DataType },
+    MathDestinationMustBeVariable,
+    MathUnsupportedType { data_type: DataType },
     ReturnOutsideFunction,
     CallCycle,
     DuplicateCell { row: u16, col: u16 },
@@ -678,6 +682,14 @@ impl<'a> Compiler<'a> {
             LadderElementKind::ResetBool => {
                 Ok(Instr::ResetBool(scope.bool_var(element, self.program)?))
             }
+            LadderElementKind::Move
+            | LadderElementKind::Add
+            | LadderElementKind::Sub
+            | LadderElementKind::Mul
+            | LadderElementKind::Div
+            | LadderElementKind::Mod => {
+                self.compile_math(element, scope, math_op(element.kind))
+            }
             LadderElementKind::Function => {
                 self.compile_call(element, scope, current_function)
             }
@@ -686,6 +698,48 @@ impl<'a> Compiler<'a> {
             }
             _ => Err(CompileError::MissingOperand),
         }
+    }
+
+    fn compile_math(
+        &mut self,
+        element: &Element,
+        scope: &Scope,
+        op: Option<MathOp>,
+    ) -> Result<Instr, CompileError> {
+        let op = op.ok_or(CompileError::MissingOperand)?;
+        let dest_operand = element.operand.ok_or(CompileError::MissingOperand)?;
+        let (dest_ir, dest_type) = scope.resolve_operand(dest_operand, self.program)?;
+        let IrOperand::Var(dest) = dest_ir else {
+            return Err(CompileError::MathDestinationMustBeVariable);
+        };
+        let expected_count = match op {
+            MathOp::Move => 1,
+            MathOp::Add | MathOp::Sub | MathOp::Mul | MathOp::Div | MathOp::Mod => 2,
+        };
+        if element.args.len() != expected_count {
+            return Err(CompileError::MathArgumentCount {
+                expected: expected_count,
+                got: element.args.len(),
+            });
+        }
+        if op != MathOp::Move && !dest_type.supports_arithmetic() {
+            return Err(CompileError::MathUnsupportedType {
+                data_type: dest_type,
+            });
+        }
+        let mut args: heapless::Vec<IrOperand, MAX_ELEMENT_ARGS> = heapless::Vec::new();
+        for (index, arg) in element.args.iter().enumerate() {
+            let (arg_ir, arg_type) = scope.resolve_operand(*arg, self.program)?;
+            if arg_type != dest_type {
+                return Err(CompileError::MathTypeMismatch {
+                    index,
+                    expected: dest_type,
+                    got: arg_type,
+                });
+            }
+            let _ = args.push(arg_ir);
+        }
+        Ok(Instr::Math { op, args, dest })
     }
 
     fn compile_call(
@@ -889,9 +943,27 @@ fn is_action(kind: LadderElementKind) -> bool {
         LadderElementKind::Coil
             | LadderElementKind::SetBool
             | LadderElementKind::ResetBool
+            | LadderElementKind::Move
+            | LadderElementKind::Add
+            | LadderElementKind::Sub
+            | LadderElementKind::Mul
+            | LadderElementKind::Div
+            | LadderElementKind::Mod
             | LadderElementKind::Function
             | LadderElementKind::Return
     )
+}
+
+fn math_op(kind: LadderElementKind) -> Option<MathOp> {
+    match kind {
+        LadderElementKind::Move => Some(MathOp::Move),
+        LadderElementKind::Add => Some(MathOp::Add),
+        LadderElementKind::Sub => Some(MathOp::Sub),
+        LadderElementKind::Mul => Some(MathOp::Mul),
+        LadderElementKind::Div => Some(MathOp::Div),
+        LadderElementKind::Mod => Some(MathOp::Mod),
+        _ => None,
+    }
 }
 
 fn detect_cycles(edges: &BTreeMap<FunctionId, Vec<FunctionId>>) -> Result<(), CompileError> {

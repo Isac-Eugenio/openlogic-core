@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    DataType, FunctionId, RungId, TagId, TagWire, TargetSetup, Value, MAX_FUNCTION_ARGS,
+    DataType, FunctionId, RungId, TagId, TagWire, TargetSetup, Value, MAX_ELEMENT_ARGS,
+    MAX_FUNCTION_ARGS,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +16,18 @@ pub enum CmpOp {
     Ge = 3,
     Lt = 4,
     Le = 5,
+}
+
+/// Operações analógicas de ação (executadas quando o rung está energizado).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum MathOp {
+    Move = 0,
+    Add = 1,
+    Sub = 2,
+    Mul = 3,
+    Div = 4,
+    Mod = 5,
 }
 
 /// Referência de variável no IR: tag global ou slot local do frame atual.
@@ -56,6 +69,13 @@ pub enum Instr {
     /// (tag global: valor do programa; local/parâmetro: valor do início da chamada);
     /// senão mantém o estado.
     ResetBool(VarRef),
+    /// Ação analógica: se o topo da pilha for `true`, calcula `op` sobre `args`
+    /// (1 operando para `Move`, 2 para as demais) e grava em `dest`.
+    Math {
+        op: MathOp,
+        args: heapless::Vec<IrOperand, MAX_ELEMENT_ARGS>,
+        dest: VarRef,
+    },
     /// Ação de rung: se o topo da pilha for `true`, chama a função. `dest` recebe
     /// o retorno quando a função retorna `Some(value)`; se retornar `None`, fica inalterado.
     Call {

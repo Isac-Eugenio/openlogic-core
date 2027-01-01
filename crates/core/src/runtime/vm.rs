@@ -4,8 +4,10 @@
 
 use alloc::vec::Vec;
 
-use crate::ir::{CmpOp, Instr, IrOperand, IrProgram, VarRef};
-use crate::model::{FunctionId, TagId, Value, MAX_FUNCTION_ARGS};
+use crate::ir::{CmpOp, Instr, IrOperand, IrProgram, MathOp, VarRef};
+use crate::model::{
+    DataType, FunctionId, TagId, Value, DECIMAL_SCALE, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS,
+};
 use crate::runtime::{TagBackend, TagError};
 
 /// Profundidade máxima de chamadas de função (sem recursão; proteção extra).
@@ -21,6 +23,7 @@ pub enum VmError {
     CallDepthExceeded,
     LocalOutsideFunction,
     ReturnOutsideFunction,
+    DivideByZero,
 }
 
 impl From<TagError> for VmError {
@@ -192,6 +195,20 @@ impl<'a> Machine<'a> {
                             return Err(VmError::TypeMismatch);
                         }
                         self.set_var(*var, initial, tags)?;
+                    }
+                }
+                Instr::Math { op, args, dest } => {
+                    let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    if enabled {
+                        let mut values: heapless::Vec<Value, MAX_ELEMENT_ARGS> =
+                            heapless::Vec::new();
+                        for arg in args {
+                            values
+                                .push(self.resolve_operand(*arg, tags)?)
+                                .map_err(|_| VmError::StackOverflow)?;
+                        }
+                        let result = eval_math(*op, &values)?;
+                        self.set_var(*dest, result, tags)?;
                     }
                 }
                 Instr::Call {
@@ -384,6 +401,174 @@ impl<'a> Machine<'a> {
         let a = self.resolve_operand(lhs, tags)?;
         let b = self.resolve_operand(rhs, tags)?;
         compare_values(a, b, op)
+    }
+}
+
+fn value_as_signed(value: Value) -> i128 {
+    match value {
+        Value::SInt(v) => v as i128,
+        Value::Int(v) => v as i128,
+        Value::DInt(v) => v as i128,
+        Value::LInt(v) => v as i128,
+        _ => 0,
+    }
+}
+
+fn value_as_unsigned(value: Value) -> u128 {
+    match value {
+        Value::Byte(v) | Value::USInt(v) => v as u128,
+        Value::Word(v) | Value::UInt(v) => v as u128,
+        Value::DWord(v) | Value::UDInt(v) => v as u128,
+        Value::LWord(v) | Value::ULInt(v) => v as u128,
+        _ => 0,
+    }
+}
+
+fn value_as_decimal(value: Value) -> i128 {
+    match value {
+        Value::Decimal(v) => v as i128,
+        _ => 0,
+    }
+}
+
+fn signed_math(op: MathOp, a: i128, b: i128) -> Result<i128, VmError> {
+    match op {
+        MathOp::Move => Ok(a),
+        MathOp::Add => Ok(a + b),
+        MathOp::Sub => Ok(a - b),
+        MathOp::Mul => Ok(a * b),
+        MathOp::Div => {
+            if b == 0 {
+                Err(VmError::DivideByZero)
+            } else {
+                Ok(a / b)
+            }
+        }
+        MathOp::Mod => {
+            if b == 0 {
+                Err(VmError::DivideByZero)
+            } else {
+                Ok(a % b)
+            }
+        }
+    }
+}
+
+fn unsigned_math(op: MathOp, a: u128, b: u128) -> Result<u128, VmError> {
+    match op {
+        MathOp::Move => Ok(a),
+        MathOp::Add => Ok(a.wrapping_add(b)),
+        MathOp::Sub => Ok(a.wrapping_sub(b)),
+        MathOp::Mul => Ok(a.wrapping_mul(b)),
+        MathOp::Div => {
+            if b == 0 {
+                Err(VmError::DivideByZero)
+            } else {
+                Ok(a / b)
+            }
+        }
+        MathOp::Mod => {
+            if b == 0 {
+                Err(VmError::DivideByZero)
+            } else {
+                Ok(a % b)
+            }
+        }
+    }
+}
+
+fn eval_math(op: MathOp, values: &[Value]) -> Result<Value, VmError> {
+    let Some(&first) = values.first() else {
+        return Err(VmError::TypeMismatch);
+    };
+    let data_type = first.data_type();
+    if values.iter().any(|value| value.data_type() != data_type) {
+        return Err(VmError::TypeMismatch);
+    }
+    if op == MathOp::Move {
+        if values.len() != 1 {
+            return Err(VmError::TypeMismatch);
+        }
+        return Ok(first);
+    }
+    if values.len() != 2 || !data_type.supports_arithmetic() {
+        return Err(VmError::TypeMismatch);
+    }
+    let second = values[1];
+    match data_type {
+        DataType::SInt | DataType::Int | DataType::DInt | DataType::LInt => {
+            let result = signed_math(op, value_as_signed(first), value_as_signed(second))?;
+            Ok(Value::from_bits(data_type, result as u64))
+        }
+        DataType::Byte
+        | DataType::Word
+        | DataType::DWord
+        | DataType::LWord
+        | DataType::USInt
+        | DataType::UInt
+        | DataType::UDInt
+        | DataType::ULInt => {
+            let result = unsigned_math(op, value_as_unsigned(first), value_as_unsigned(second))?;
+            Ok(Value::from_bits(data_type, result as u64))
+        }
+        DataType::Real => {
+            let (Value::Real(a), Value::Real(b)) = (first, second) else {
+                return Err(VmError::TypeMismatch);
+            };
+            if matches!(op, MathOp::Div | MathOp::Mod) && b == 0.0 {
+                return Err(VmError::DivideByZero);
+            }
+            let result = match op {
+                MathOp::Add => a + b,
+                MathOp::Sub => a - b,
+                MathOp::Mul => a * b,
+                MathOp::Div => a / b,
+                MathOp::Mod => a % b,
+                MathOp::Move => unreachable!(),
+            };
+            Ok(Value::Real(result))
+        }
+        DataType::Double => {
+            let (Value::Double(a), Value::Double(b)) = (first, second) else {
+                return Err(VmError::TypeMismatch);
+            };
+            if matches!(op, MathOp::Div | MathOp::Mod) && b == 0.0 {
+                return Err(VmError::DivideByZero);
+            }
+            let result = match op {
+                MathOp::Add => a + b,
+                MathOp::Sub => a - b,
+                MathOp::Mul => a * b,
+                MathOp::Div => a / b,
+                MathOp::Mod => a % b,
+                MathOp::Move => unreachable!(),
+            };
+            Ok(Value::Double(result))
+        }
+        DataType::Decimal => {
+            let a = value_as_decimal(first);
+            let b = value_as_decimal(second);
+            let result = match op {
+                MathOp::Add => a + b,
+                MathOp::Sub => a - b,
+                MathOp::Mul => (a * b) / DECIMAL_SCALE as i128,
+                MathOp::Div => {
+                    if b == 0 {
+                        return Err(VmError::DivideByZero);
+                    }
+                    (a * DECIMAL_SCALE as i128) / b
+                }
+                MathOp::Mod => {
+                    if b == 0 {
+                        return Err(VmError::DivideByZero);
+                    }
+                    a % b
+                }
+                MathOp::Move => unreachable!(),
+            };
+            Ok(Value::from_bits(data_type, result as u64))
+        }
+        DataType::Bool | DataType::Time => Err(VmError::TypeMismatch),
     }
 }
 

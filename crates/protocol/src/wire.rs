@@ -54,6 +54,18 @@ pub enum LadderElementKind {
     Less = 18,
     /// lhs <= rhs.
     LessEqual = 19,
+    /// Ação analógica: copia `args[0]` para o destino (`operand`).
+    Move = 20,
+    /// Ação analógica: soma `args[0] + args[1]` no destino.
+    Add = 21,
+    /// Ação analógica: subtrai `args[0] - args[1]` no destino.
+    Sub = 22,
+    /// Ação analógica: multiplica `args[0] * args[1]` no destino.
+    Mul = 23,
+    /// Ação analógica: divide `args[0] / args[1]` no destino.
+    Div = 24,
+    /// Ação analógica: resto de `args[0] % args[1]` no destino.
+    Mod = 25,
 }
 
 /// Casas decimais do tipo `Decimal` (inteiro escalado por 10^4).
@@ -266,6 +278,19 @@ impl DataType {
     /// Tipos com representação numérica/ordenável (inclui bits, tempo e decimal).
     pub const fn is_numeric(self) -> bool {
         !matches!(self.category(), TypeCategory::Bool)
+    }
+
+    /// Tipos que aceitam operações aritméticas (`ADD`, `SUB`, `MUL`, `DIV`, `MOD`).
+    /// `Bool` e `Time` não participam de aritmética neste primeiro momento.
+    pub const fn supports_arithmetic(self) -> bool {
+        matches!(
+            self.category(),
+            TypeCategory::BitString
+                | TypeCategory::SignedInteger
+                | TypeCategory::UnsignedInteger
+                | TypeCategory::Float
+                | TypeCategory::Decimal
+        )
     }
 
     /// Intervalo de inteiros aceito por tipos inteiros e bit strings.

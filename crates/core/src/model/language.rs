@@ -136,6 +136,42 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::LessEqual,
         operand_type: None,
     },
+    ElementSpec {
+        alias: "MOV",
+        language: Language::Ladder,
+        kind: LadderElementKind::Move,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "ADD",
+        language: Language::Ladder,
+        kind: LadderElementKind::Add,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "SUB",
+        language: Language::Ladder,
+        kind: LadderElementKind::Sub,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "MUL",
+        language: Language::Ladder,
+        kind: LadderElementKind::Mul,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "DIV",
+        language: Language::Ladder,
+        kind: LadderElementKind::Div,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "MOD",
+        language: Language::Ladder,
+        kind: LadderElementKind::Mod,
+        operand_type: None,
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

@@ -17,7 +17,7 @@ firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPI
 ```
 
 A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
-`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 9`).
+`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 10`).
 
 ## Setup do alvo (`esp-generate`)
 
@@ -99,6 +99,21 @@ Limites e validações: profundidade máxima 8, 4096 bytes por tipo, arrays não
 vazios, campos/variantes únicos, variantes dentro do intervalo da base.
 `Value` representa todos os escalares e `SharedTags` armazena até 64 bits por
 tag com `AtomicU64`.
+
+### Ações analógicas no Ladder
+
+Novos blocos de ação (executam somente quando o rung está energizado):
+
+- `MOV` (`Move`) — copia `args[0]` para o destino;
+- `ADD`, `SUB`, `MUL`, `DIV`, `MOD` — operações binárias com dois operandos.
+
+O destino é `element.operand` (precisa ser variável/tag local/global) e as
+entradas ficam em `element.args`. Os operandos precisam ter o mesmo tipo do
+destino; `Bool` e `Time` não participam de aritmética (apenas `MOV`). Inteiros e
+bit strings usam aritmética com wrap no tamanho do tipo; `Real`/`Double` usam
+IEEE 754; `Decimal` opera no inteiro escalado por `DECIMAL_SCALE`; divisão/resto
+por zero retorna `VmError::DivideByZero`. No IR, a ação vira
+`Instr::Math { op, args, dest }` com `MathOp`.
 
 ## Ramos paralelos no Ladder
 
