@@ -17,6 +17,7 @@ pub mod function;
 pub mod language;
 pub mod program;
 pub mod tag;
+pub mod timers;
 pub mod types;
 
 pub use element::Element;

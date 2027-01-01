@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ir::{CmpOp, CounterKind, Instr, IrOperand, IrProgram, MathOp, VarRef};
+use crate::ir::{CmpOp, CounterKind, Instr, IrOperand, IrProgram, MathOp, TimerKind, VarRef};
 use crate::model::{
     DataType, FunctionId, TagId, Value, DECIMAL_SCALE, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS,
 };
@@ -25,6 +25,7 @@ pub enum VmError {
     ReturnOutsideFunction,
     DivideByZero,
     CounterStateOutOfRange,
+    TimerStateOutOfRange,
 }
 
 impl From<TagError> for VmError {
@@ -59,6 +60,13 @@ struct CounterState {
     prev_cd: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct TimerState {
+    elapsed_ms: u32,
+    prev_in: bool,
+    active: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Vm {
     ir: IrProgram,
@@ -68,6 +76,7 @@ pub struct Vm {
     locals: Vec<Value>,
     initials: Vec<Value>,
     counters: Vec<CounterState>,
+    timers: Vec<TimerState>,
 }
 
 impl Vm {
@@ -80,6 +89,7 @@ impl Vm {
             .unwrap_or(0);
         let capacity = max_slots.saturating_mul(MAX_CALL_DEPTH);
         let mut counter_slots: u16 = 0;
+        let mut timer_slots: u16 = 0;
         let rungs = ir
             .rungs
             .iter()
@@ -88,11 +98,15 @@ impl Vm {
             for instr in &rung.code {
                 if let Instr::Counter { state, .. } = instr {
                     counter_slots = counter_slots.max(state.saturating_add(1));
+                } else if let Instr::Timer { state, .. } = instr {
+                    timer_slots = timer_slots.max(state.saturating_add(1));
                 }
             }
         }
         let mut counters = Vec::with_capacity(counter_slots as usize);
         counters.resize(counter_slots as usize, CounterState::default());
+        let mut timers = Vec::with_capacity(timer_slots as usize);
+        timers.resize(timer_slots as usize, TimerState::default());
         Self {
             ir,
             scan: 0,
@@ -101,6 +115,7 @@ impl Vm {
             locals: Vec::with_capacity(capacity),
             initials: Vec::with_capacity(capacity),
             counters,
+            timers,
         }
     }
 
@@ -122,8 +137,17 @@ impl Vm {
 
     /// Um ciclo completo com publicação seqlock (begin/end).
     pub fn scan_cycle<B: TagBackend>(&mut self, tags: &B) -> Result<(), VmError> {
+        self.scan_cycle_with_dt(tags, 0)
+    }
+
+    /// Um ciclo completo informando o intervalo `dt_ms` desde o scan anterior.
+    pub fn scan_cycle_with_dt<B: TagBackend>(
+        &mut self,
+        tags: &B,
+        dt_ms: u32,
+    ) -> Result<(), VmError> {
         tags.begin_scan();
-        let result = self.eval_rungs(tags);
+        let result = self.eval_rungs_with_dt(tags, dt_ms);
         tags.end_scan();
         result
     }
@@ -131,12 +155,23 @@ impl Vm {
     /// Avalia todos os rungs da main em ordem, sem mexer no seqlock
     /// (usado por `ScanCycle`, que envolve o ciclo inteiro).
     pub fn eval_rungs<B: TagBackend>(&mut self, tags: &B) -> Result<(), VmError> {
+        self.eval_rungs_with_dt(tags, 0)
+    }
+
+    /// Igual a `eval_rungs`, avançando temporizadores em `dt_ms`.
+    pub fn eval_rungs_with_dt<B: TagBackend>(
+        &mut self,
+        tags: &B,
+        dt_ms: u32,
+    ) -> Result<(), VmError> {
         let mut machine = Machine {
             ir: &self.ir,
             frames: &mut self.frames,
             locals: &mut self.locals,
             initials: &mut self.initials,
             counters: &mut self.counters,
+            timers: &mut self.timers,
+            dt_ms,
         };
         match machine.eval_program(tags)? {
             Outcome::Normal => {}
@@ -153,6 +188,8 @@ struct Machine<'a> {
     locals: &'a mut Vec<Value>,
     initials: &'a mut Vec<Value>,
     counters: &'a mut Vec<CounterState>,
+    timers: &'a mut Vec<TimerState>,
+    dt_ms: u32,
 }
 
 impl<'a> Machine<'a> {
@@ -332,6 +369,95 @@ impl<'a> Machine<'a> {
                         }
                         let cv_value = Value::from_bits(data_type, counter_value as u64);
                         self.set_var(*cv, cv_value, tags)?;
+                    }
+                }
+                Instr::Timer {
+                    kind,
+                    state,
+                    input,
+                    pt,
+                    q,
+                    et,
+                } => {
+                    let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    if enabled {
+                        let input_value = match self.resolve_operand(*input, tags)? {
+                            Value::Bool(value) => value,
+                            _ => return Err(VmError::TypeMismatch),
+                        };
+                        let pt_ms = match self.resolve_operand(*pt, tags)? {
+                            Value::Time(value) => value,
+                            _ => return Err(VmError::TypeMismatch),
+                        };
+                        let dt_ms = self.dt_ms;
+                        let slot = self
+                            .timers
+                            .get_mut(*state as usize)
+                            .ok_or(VmError::TimerStateOutOfRange)?;
+                        let was_in = slot.prev_in;
+                        let output_q;
+                        let elapsed_out;
+                        match kind {
+                            TimerKind::Ton => {
+                                if input_value {
+                                    if !was_in {
+                                        slot.elapsed_ms = 0;
+                                    } else {
+                                        slot.elapsed_ms =
+                                            slot.elapsed_ms.saturating_add(dt_ms).min(pt_ms);
+                                    }
+                                    output_q = slot.elapsed_ms >= pt_ms;
+                                } else {
+                                    slot.elapsed_ms = 0;
+                                    output_q = false;
+                                }
+                                slot.active = output_q;
+                                elapsed_out = slot.elapsed_ms;
+                            }
+                            TimerKind::Tof => {
+                                if input_value {
+                                    slot.elapsed_ms = 0;
+                                    slot.active = false;
+                                    output_q = true;
+                                } else if was_in {
+                                    slot.elapsed_ms = 0;
+                                    slot.active = pt_ms > 0;
+                                    output_q = slot.active;
+                                } else if slot.active {
+                                    slot.elapsed_ms =
+                                        slot.elapsed_ms.saturating_add(dt_ms).min(pt_ms);
+                                    if slot.elapsed_ms >= pt_ms {
+                                        slot.active = false;
+                                    }
+                                    output_q = slot.active;
+                                } else {
+                                    output_q = false;
+                                }
+                                elapsed_out = slot.elapsed_ms;
+                            }
+                            TimerKind::Tp => {
+                                let was_active = slot.active;
+                                let rising = input_value && !was_in;
+                                if !slot.active && rising {
+                                    slot.elapsed_ms = 0;
+                                    slot.active = true;
+                                } else if slot.active && was_active {
+                                    slot.elapsed_ms =
+                                        slot.elapsed_ms.saturating_add(dt_ms).min(pt_ms);
+                                }
+                                if slot.active && slot.elapsed_ms >= pt_ms {
+                                    slot.active = false;
+                                    if pt_ms > 0 {
+                                        slot.elapsed_ms = pt_ms;
+                                    }
+                                }
+                                output_q = slot.active;
+                                elapsed_out = slot.elapsed_ms;
+                            }
+                        }
+                        slot.prev_in = input_value;
+                        self.set_var(*q, Value::Bool(output_q), tags)?;
+                        self.set_var(*et, Value::Time(elapsed_out), tags)?;
                     }
                 }
                 Instr::Call {
@@ -719,7 +845,7 @@ fn eval_math(op: MathOp, values: &[Value]) -> Result<Value, VmError> {
             };
             Ok(Value::from_bits(data_type, result as u64))
         }
-        DataType::Bool | DataType::Time => Err(VmError::TypeMismatch),
+        DataType::Bool | DataType::Time | DataType::DateTime => Err(VmError::TypeMismatch),
     }
 }
 
@@ -761,6 +887,7 @@ fn compare_values(a: Value, b: Value, op: CmpOp) -> Result<bool, VmError> {
         (Value::Double(a), Value::Double(b)) => ordered!(a, b),
         (Value::Decimal(a), Value::Decimal(b)) => ordered!(a, b),
         (Value::Time(a), Value::Time(b)) => ordered!(a, b),
+        (Value::DateTime(a), Value::DateTime(b)) => ordered!(a, b),
         _ => Err(VmError::TypeMismatch),
     }
 }

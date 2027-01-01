@@ -17,7 +17,7 @@ firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPI
 ```
 
 A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
-`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 11`).
+`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 12`).
 
 ## Setup do alvo (`esp-generate`)
 
@@ -81,6 +81,7 @@ O catálogo escalar fica em `openlogic_protocol::wire::DataType` (re-exportado p
 | `DOUBLE` / `LREAL` | 64 | 8 | Float | IEEE 754 `f64`; alias `LREAL`/`FLOAT64` |
 | `DECIMAL` | 64 | 8 | Decimal | inteiro escalado por `DECIMAL_SCALE = 10_000` (4 casas) |
 | `TIME` | 32 | 4 | Time | duração em ms |
+| `DATETIME` | 64 | 8 | DateTime | data/hora UTC em ms desde 1970-01-01 (`i64`); aliases `DT`, `TIMESTAMP` |
 
 Cada `DataType` expõe `info()` (`name`, `aliases`, `bits`, `bytes`, `signed`,
 `category`) e helpers como `bits()`, `byte_size()`, `is_ordered()`,
@@ -139,6 +140,32 @@ Os pinos ficam em `Element.args` na ordem da declaração IEC (índices em
 `DInt`, `LInt`, `USInt`, `UInt`, `UDInt`, `ULInt`) desde que do mesmo tipo; `CU`,
 `CD`, `R`, `LD`, `Q`, `QU`, `QD` são `Bool`. O estado de cada contador é alocado
 por ocorrência compilada (`state`) e convertido para `Instr::Counter` no IR.
+
+### Temporizadores IEC 61131-3 (`TON`, `TOF`, `TP`)
+
+Blocos de ação com estado persistente e tempo controlado por `dt_ms`, o intervalo
+desde o scan anterior. Os pinos ficam em `Element.args`:
+`[IN, PT, Q, ET]` (índices em `model::timers`); `Q` e `ET` precisam ser variáveis
+(`Bool` e `Time`), `PT` é `Time` (variável ou literal `Value::Time(ms)`).
+
+- **TON** — atraso na energização:
+  - com `IN = true`, conta `ET` até `PT` (satura em `PT`);
+  - `Q = true` quando `ET >= PT`; com `IN = false`, `ET = 0` e `Q = false`.
+  - A borda de subida inicia `ET = 0`; o `dt_ms` da chamada de início não é somado.
+- **TOF** — atraso na desenergização:
+  - `IN = true` mantém `Q = true` e `ET = 0`;
+  - na queda de `IN`, inicia atraso: `Q` permanece `true` e `ET` conta até `PT`;
+  - ao atingir `PT`, `Q = false` e `ET = PT`.
+- **TP** — pulso:
+  - borda de subida de `IN` (com pulso inativo) inicia pulso com `Q = true` e `ET = 0`;
+  - `Q` permanece `true` por `PT` mesmo se `IN` cair; nova borda durante o pulso é ignorada;
+  - ao atingir `PT`, `Q = false` e `ET = PT`; novo pulso exige nova borda após `IN` cair.
+
+Os temporizadores rodam apenas quando o rung está energizado. O IR usa
+`Instr::Timer { kind, state, input, pt, q, et }` com `TimerKind::{Ton, Tof, Tp}`.
+O avanço de tempo é passado explicitamente por `Vm::eval_rungs_with_dt`,
+`Vm::scan_cycle_with_dt` ou `ScanCycle::run_once_with_dt` (os métodos sem `dt`
+usam `dt = 0`).
 
 ## Ramos paralelos no Ladder
 

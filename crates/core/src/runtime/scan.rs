@@ -50,13 +50,27 @@ impl<const N: usize, const M: usize> ScanCycle<N, M> {
     /// Um ciclo determinístico. `begin_scan`/`end_scan` envolvem o ciclo inteiro,
     /// então `consistent_snapshot()` sempre vê um estado coerente de entradas e saídas.
     pub fn run_once<IO: GpioIo>(&mut self, io: &mut IO) -> Result<(), ScanError> {
+        self.run_once_with_dt(io, 0)
+    }
+
+    /// Um ciclo determinístico informando o intervalo `dt_ms` desde o scan anterior
+    /// (usado por temporizadores TON/TOF/TP).
+    pub fn run_once_with_dt<IO: GpioIo>(
+        &mut self,
+        io: &mut IO,
+        dt_ms: u32,
+    ) -> Result<(), ScanError> {
         self.tags.begin_scan();
-        let result = self.cycle_body(io);
+        let result = self.cycle_body(io, dt_ms);
         self.tags.end_scan();
         result
     }
 
-    fn cycle_body<IO: GpioIo>(&mut self, io: &mut IO) -> Result<(), ScanError> {
+    fn cycle_body<IO: GpioIo>(
+        &mut self,
+        io: &mut IO,
+        dt_ms: u32,
+    ) -> Result<(), ScanError> {
         // 1. Escritas externas pendentes (SetTag).
         self.mailbox.drain_into(&self.tags)?;
 
@@ -70,7 +84,7 @@ impl<const N: usize, const M: usize> ScanCycle<N, M> {
         });
 
         // 3. Avaliar os rungs em ordem.
-        self.vm.eval_rungs(&self.tags)?;
+        self.vm.eval_rungs_with_dt(&self.tags, dt_ms)?;
 
         // 4. Output image: aplicar saídas a partir dos tags.
         self.tags.for_each_binding(&mut |id, binding| {

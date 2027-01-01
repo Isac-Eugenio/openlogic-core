@@ -38,6 +38,7 @@ fn scalar_type_catalog_has_expected_widths_and_categories() {
         (DataType::Double, "DOUBLE", 64, 8, TypeCategory::Float, true),
         (DataType::Decimal, "DECIMAL", 64, 8, TypeCategory::Decimal, true),
         (DataType::Time, "TIME", 32, 4, TypeCategory::Time, false),
+        (DataType::DateTime, "DATETIME", 64, 8, TypeCategory::DateTime, true),
     ];
 
     assert_eq!(DataType::ALL.len(), expected.len());
@@ -61,6 +62,8 @@ fn scalar_type_catalog_has_expected_widths_and_categories() {
     assert_eq!(DataType::from_name("int32"), Some(DataType::DInt));
     assert_eq!(DataType::from_name("uint16"), Some(DataType::UInt));
     assert_eq!(DataType::from_name("dec"), Some(DataType::Decimal));
+    assert_eq!(DataType::from_name("datetime"), Some(DataType::DateTime));
+    assert_eq!(DataType::from_name("timestamp"), Some(DataType::DateTime));
     assert_eq!(DataType::from_name("nao_existe"), None);
 
     assert!(!DataType::Bool.is_ordered());
@@ -76,6 +79,9 @@ fn scalar_type_catalog_has_expected_widths_and_categories() {
     assert!(DataType::Real.is_float() && DataType::Double.is_float());
     assert!(DataType::Decimal.is_decimal());
     assert!(DataType::Time.is_time());
+    assert!(DataType::DateTime.is_datetime());
+    assert!(!DataType::DateTime.supports_arithmetic());
+    assert!(!DataType::Time.supports_arithmetic());
 
     assert_eq!(DataType::Byte.integer_range(), Some((0, 255)));
     assert_eq!(DataType::Word.integer_range(), Some((0, 65_535)));
@@ -106,6 +112,7 @@ fn value_bits_roundtrip_for_all_scalar_types() {
         Value::Double(core::f64::consts::PI),
         Value::Decimal(-123_456),
         Value::Time(1500),
+        Value::DateTime(1_700_000_000_000),
     ];
     for value in values {
         let bits = value.to_bits();
@@ -340,6 +347,7 @@ fn ordered_comparisons_run_for_all_ordered_scalar_types() {
         (Value::Double(1.5), Value::Double(2.5)),
         (Value::Decimal(15_000), Value::Decimal(25_000)),
         (Value::Time(100), Value::Time(200)),
+        (Value::DateTime(1_700_000_000_000), Value::DateTime(1_700_000_000_100)),
     ];
     for (low, high) in cases {
         let mut rt = ScanCycle::<8>::new(compile(&ordered_compare_program(low, high)).unwrap()).unwrap();

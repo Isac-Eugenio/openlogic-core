@@ -190,6 +190,24 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::Ctud,
         operand_type: None,
     },
+    ElementSpec {
+        alias: "TON",
+        language: Language::Ladder,
+        kind: LadderElementKind::Ton,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "TOF",
+        language: Language::Ladder,
+        kind: LadderElementKind::Tof,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "TP",
+        language: Language::Ladder,
+        kind: LadderElementKind::Tp,
+        operand_type: None,
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

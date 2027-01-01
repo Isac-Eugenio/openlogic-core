@@ -72,6 +72,12 @@ pub enum LadderElementKind {
     Ctd = 27,
     /// Contador crescente/decrescente IEC 61131-3 (CU, CD, R, LD, PV -> QU, QD, CV).
     Ctud = 28,
+    /// Temporizador com atraso na energização (IN, PT -> Q, ET).
+    Ton = 29,
+    /// Temporizador com atraso na desenergização (IN, PT -> Q, ET).
+    Tof = 30,
+    /// Temporizador de pulso (IN, PT -> Q, ET).
+    Tp = 31,
 }
 
 /// Casas decimais do tipo `Decimal` (inteiro escalado por 10^4).
@@ -111,6 +117,7 @@ pub enum DataType {
     Double = 14,
     Decimal = 15,
     Time = 16,
+    DateTime = 17,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -123,6 +130,7 @@ pub enum TypeCategory {
     Float,
     Decimal,
     Time,
+    DateTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,6 +183,7 @@ impl DataType {
         DataType::Double,
         DataType::Decimal,
         DataType::Time,
+        DataType::DateTime,
     ];
 
     pub const fn info(self) -> TypeInfo {
@@ -230,6 +239,14 @@ impl DataType {
             DataType::Time => type_info(
                 self, "TIME", &["DURATION"], 32, false, TypeCategory::Time,
             ),
+            DataType::DateTime => type_info(
+                self,
+                "DATETIME",
+                &["DT", "DATE_TIME", "TIMESTAMP"],
+                64,
+                true,
+                TypeCategory::DateTime,
+            ),
         }
     }
 
@@ -274,6 +291,10 @@ impl DataType {
 
     pub const fn is_time(self) -> bool {
         matches!(self.category(), TypeCategory::Time)
+    }
+
+    pub const fn is_datetime(self) -> bool {
+        matches!(self.category(), TypeCategory::DateTime)
     }
 
     /// Tipos aceitos em comparações ordenadas (`>`, `>=`, `<`, `<=`).
@@ -337,6 +358,7 @@ impl DataType {
             DataType::Double => Value::Double(0.0),
             DataType::Decimal => Value::Decimal(0),
             DataType::Time => Value::Time(0),
+            DataType::DateTime => Value::DateTime(0),
         }
     }
 
@@ -375,6 +397,8 @@ pub enum Value {
     /// Valor decimal com sinal, escalado por `DECIMAL_SCALE` (4 casas decimais).
     Decimal(i64),
     Time(u32),
+    /// Data/hora UTC em milissegundos desde 1970-01-01T00:00:00Z.
+    DateTime(i64),
 }
 
 impl Value {
@@ -397,6 +421,7 @@ impl Value {
             Value::Double(_) => DataType::Double,
             Value::Decimal(_) => DataType::Decimal,
             Value::Time(_) => DataType::Time,
+            Value::DateTime(_) => DataType::DateTime,
         }
     }
 
@@ -417,6 +442,7 @@ impl Value {
             Value::Double(v) => v.to_bits(),
             Value::Decimal(v) => v as u64,
             Value::Time(v) => v as u64,
+            Value::DateTime(v) => v as u64,
         }
     }
 
@@ -440,6 +466,7 @@ impl Value {
             DataType::Double => Value::Double(f64::from_bits(bits)),
             DataType::Decimal => Value::Decimal(bits as i64),
             DataType::Time => Value::Time(bits as u32),
+            DataType::DateTime => Value::DateTime(bits as i64),
         }
     }
 }

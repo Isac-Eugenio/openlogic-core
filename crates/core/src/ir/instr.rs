@@ -39,6 +39,15 @@ pub enum CounterKind {
     Ctud = 2,
 }
 
+/// Temporizador IEC 61131-3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum TimerKind {
+    Ton = 0,
+    Tof = 1,
+    Tp = 2,
+}
+
 /// Referência de variável no IR: tag global ou slot local do frame atual.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VarRef {
@@ -99,6 +108,16 @@ pub enum Instr {
         qu: Option<VarRef>,
         qd: Option<VarRef>,
         cv: VarRef,
+    },
+    /// Temporizador IEC: se o topo da pilha for `true`, executa o bloco usando
+    /// `dt_ms` (intervalo desde o scan anterior) e estado persistente por `state`.
+    Timer {
+        kind: TimerKind,
+        state: u16,
+        input: IrOperand,
+        pt: IrOperand,
+        q: VarRef,
+        et: VarRef,
     },
     /// Ação de rung: se o topo da pilha for `true`, chama a função. `dest` recebe
     /// o retorno quando a função retorna `Some(value)`; se retornar `None`, fica inalterado.

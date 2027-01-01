@@ -4,5 +4,6 @@
 pub mod instr;
 
 pub use instr::{
-    CmpOp, CounterKind, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, VarRef,
+    CmpOp, CounterKind, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, TimerKind,
+    VarRef,
 };

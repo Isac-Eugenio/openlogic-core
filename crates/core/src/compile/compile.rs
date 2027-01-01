@@ -3,7 +3,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::ir::{
-    CmpOp, CounterKind, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, VarRef,
+    CmpOp, CounterKind, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, TimerKind,
+    VarRef,
 };
 use crate::model::{
     Binding, DataType, Element, Function, FunctionId, LadderElementKind, Operand, Program, Rung,
@@ -44,6 +45,10 @@ pub enum CompileError {
     CounterOutputMustBeVariable { pin: usize },
     CounterUnsupportedValueType { pin: usize, data_type: DataType },
     TooManyCounters,
+    TimerArgumentCount { expected: usize, got: usize },
+    TimerTypeMismatch { pin: usize, expected: DataType, got: DataType },
+    TimerOutputMustBeVariable { pin: usize },
+    TooManyTimers,
     ReturnOutsideFunction,
     CallCycle,
     DuplicateCell { row: u16, col: u16 },
@@ -92,6 +97,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
         function_map,
         edges: BTreeMap::new(),
         next_counter_state: 0,
+        next_timer_state: 0,
     };
     for function in &program.functions {
         compiler.edges.insert(function.id, Vec::new());
@@ -268,6 +274,7 @@ struct Compiler<'a> {
     function_map: BTreeMap<FunctionId, usize>,
     edges: BTreeMap<FunctionId, Vec<FunctionId>>,
     next_counter_state: u16,
+    next_timer_state: u16,
 }
 
 impl<'a> Compiler<'a> {
@@ -708,6 +715,15 @@ impl<'a> Compiler<'a> {
             LadderElementKind::Ctud => {
                 self.compile_counter(element, scope, CounterKind::Ctud)
             }
+            LadderElementKind::Ton => {
+                self.compile_timer(element, scope, TimerKind::Ton)
+            }
+            LadderElementKind::Tof => {
+                self.compile_timer(element, scope, TimerKind::Tof)
+            }
+            LadderElementKind::Tp => {
+                self.compile_timer(element, scope, TimerKind::Tp)
+            }
             LadderElementKind::Function => {
                 self.compile_call(element, scope, current_function)
             }
@@ -859,6 +875,66 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    fn compile_timer(
+        &mut self,
+        element: &Element,
+        scope: &Scope,
+        kind: TimerKind,
+    ) -> Result<Instr, CompileError> {
+        if element.args.len() != 4 {
+            return Err(CompileError::TimerArgumentCount {
+                expected: 4,
+                got: element.args.len(),
+            });
+        }
+        let args = element.args.clone();
+        let (input, input_type) = scope.resolve_operand(args[0], self.program)?;
+        if input_type != DataType::Bool {
+            return Err(CompileError::TimerTypeMismatch {
+                pin: 0,
+                expected: DataType::Bool,
+                got: input_type,
+            });
+        }
+        let (pt, pt_type) = scope.resolve_operand(args[1], self.program)?;
+        if pt_type != DataType::Time {
+            return Err(CompileError::TimerTypeMismatch {
+                pin: 1,
+                expected: DataType::Time,
+                got: pt_type,
+            });
+        }
+        let (q, q_type) = timer_output_var(scope, self.program, args[2], 2)?;
+        if q_type != DataType::Bool {
+            return Err(CompileError::TimerTypeMismatch {
+                pin: 2,
+                expected: DataType::Bool,
+                got: q_type,
+            });
+        }
+        let (et, et_type) = timer_output_var(scope, self.program, args[3], 3)?;
+        if et_type != DataType::Time {
+            return Err(CompileError::TimerTypeMismatch {
+                pin: 3,
+                expected: DataType::Time,
+                got: et_type,
+            });
+        }
+        let state = self.next_timer_state;
+        self.next_timer_state = self
+            .next_timer_state
+            .checked_add(1)
+            .ok_or(CompileError::TooManyTimers)?;
+        Ok(Instr::Timer {
+            kind,
+            state,
+            input,
+            pt,
+            q,
+            et,
+        })
+    }
+
     fn compile_call(
         &mut self,
         element: &Element,
@@ -951,6 +1027,19 @@ impl<'a> Compiler<'a> {
             (None, None) => Ok(Instr::Return(None)),
         }
     }
+}
+
+fn timer_output_var(
+    scope: &Scope,
+    program: &Program,
+    operand: Operand,
+    pin: usize,
+) -> Result<(VarRef, DataType), CompileError> {
+    let (ir, data_type) = scope.resolve_operand(operand, program)?;
+    let IrOperand::Var(var) = ir else {
+        return Err(CompileError::TimerOutputMustBeVariable { pin });
+    };
+    Ok((var, data_type))
 }
 
 fn counter_bool_input(
@@ -1116,6 +1205,9 @@ fn is_action(kind: LadderElementKind) -> bool {
             | LadderElementKind::Ctu
             | LadderElementKind::Ctd
             | LadderElementKind::Ctud
+            | LadderElementKind::Ton
+            | LadderElementKind::Tof
+            | LadderElementKind::Tp
             | LadderElementKind::Function
             | LadderElementKind::Return
     )
