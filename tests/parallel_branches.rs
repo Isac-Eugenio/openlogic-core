@@ -287,33 +287,146 @@ fn branch_element_at_merge_column_is_rejected() {
 }
 
 #[test]
-fn action_in_branch_is_rejected() {
+fn action_in_branch_uses_branch_power() {
+    // row0: A -------- OR -- Coil M2 = A OR B
+    // row1: B -- Coil M1 ---------   (M1 = B)
     let program = bool_program(
-        3,
-        vec![contact(1, 1, 1, 0), coil(2, 1, 3, 1), coil(3, 1, 5, 0)],
+        4,
+        vec![
+            contact(1, 1, 1, 0),
+            contact(2, 1, 1, 1),
+            coil(3, 1, 3, 1),
+            merge_or(1, 5, 0),
+            coil(4, 1, 7, 0),
+        ],
     );
-    assert_eq!(
-        compile(&program),
-        Err(CompileError::ActionInBranch { row: 1 })
-    );
+    for bits in all_bits(2) {
+        let (a, b) = (bits[0], bits[1]);
+        let values = eval(&program, &[(1, a), (2, b), (3, false), (4, false)]);
+        assert_eq!(values[2], Value::Bool(b), "M1 branch; A={a} B={b}");
+        assert_eq!(values[3], Value::Bool(a || b), "M2 merged; A={a} B={b}");
+    }
 }
 
 #[test]
-fn element_after_action_is_rejected() {
+fn conditions_after_action_continue_series_flow() {
+    // (A OR B) -> M em col5; depois C -> N em col9.
+    // M = (A OR B); N = (A OR B) AND C (mesma regra do caminho linear).
     let program = bool_program(
-        4,
+        5,
         vec![
             contact(1, 1, 1, 0),
             contact(2, 1, 1, 1),
             merge_or(1, 3, 0),
             coil(3, 1, 5, 0),
             contact(4, 1, 7, 0),
+            coil(5, 1, 9, 0),
         ],
     );
-    assert_eq!(
-        compile(&program),
-        Err(CompileError::ElementAfterAction { row: 0, col: 7 })
+    for bits in all_bits(3) {
+        let (a, b, c) = (bits[0], bits[1], bits[2]);
+        let inputs = [(1, a), (2, b), (4, c), (3, false), (5, false)];
+        let values = eval(&program, &inputs);
+        assert_eq!(values[2], Value::Bool(a || b), "M; A={a} B={b} C={c}");
+        assert_eq!(values[4], Value::Bool((a || b) && c), "N; A={a} B={b} C={c}");
+    }
+}
+
+#[test]
+fn comparison_and_boolean_gate_work_inside_branches() {
+    // (valor > 10) OR (b AND c) -> K
+    let gt = Element::new(
+        LadderElementKind::Greater,
+        1,
+        1,
+        0,
+        Some(Operand::Tag(1)),
+    )
+    .with_rhs(Operand::Literal(Value::Int(10)));
+    let gate = Element::new(LadderElementKind::And, 1, 1, 1, None)
+        .with_args(&[Operand::Tag(2), Operand::Tag(3)]);
+    let program = Program {
+        target: TargetSetup::default(),
+        tags: vec![
+            Tag::new(1, "valor", Value::Int(0)),
+            Tag::new(2, "b", Value::Bool(false)),
+            Tag::new(3, "c", Value::Bool(false)),
+            Tag::new(4, "k", Value::Bool(false)),
+        ],
+        functions: vec![],
+        rungs: vec![Rung::with_elements(
+            1,
+            vec![gt, gate, merge_or(1, 3, 0), coil(4, 1, 5, 0)],
+        )],
+    };
+    for valor in [0, 5, 10, 11, 20] {
+        for b in [false, true] {
+            for c in [false, true] {
+                let ir = compile(&program).unwrap();
+                let mut rt = ScanCycle::<16>::new(ir).unwrap();
+                let mut io = NoIo;
+                rt.tags.set(1, Value::Int(valor)).unwrap();
+                rt.tags.set(2, Value::Bool(b)).unwrap();
+                rt.tags.set(3, Value::Bool(c)).unwrap();
+                rt.run_once(&mut io).unwrap();
+                let expected = (valor > 10) || (b && c);
+                assert_eq!(
+                    rt.tags.get(4),
+                    Some(Value::Bool(expected)),
+                    "valor={valor} b={b} c={c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn structural_or_coexists_with_boolean_or_gate() {
+    // A OR (B OR C) -> K: o OR interno tem args (porta); o externo é vazio (merge).
+    let gate = Element::new(LadderElementKind::Or, 1, 1, 1, None)
+        .with_args(&[Operand::Tag(2), Operand::Tag(3)]);
+    let program = bool_program(
+        4,
+        vec![
+            contact(1, 1, 1, 0),
+            gate,
+            merge_or(1, 3, 0),
+            coil(4, 1, 5, 0),
+        ],
     );
+    for bits in all_bits(3) {
+        let (a, b, c) = (bits[0], bits[1], bits[2]);
+        let inputs = [(1, a), (2, b), (3, c), (4, false)];
+        assert_eq!(
+            output(&program, &inputs),
+            a || b || c,
+            "A={a} B={b} C={c}"
+        );
+    }
+}
+
+#[test]
+fn set_and_reset_actions_work_after_parallel() {
+    // (A OR B) -> SET S; depois (A OR B) -> RESET R? Usa duas rungs não;
+    // numa rung: (A OR B) -> SET saída.
+    let set = Element::new(
+        LadderElementKind::SetBool,
+        1,
+        5,
+        0,
+        Some(Operand::Tag(3)),
+    );
+    let program = bool_program(
+        4,
+        vec![
+            contact(1, 1, 1, 0),
+            contact(2, 1, 1, 1),
+            merge_or(1, 3, 0),
+            set,
+        ],
+    );
+    let values = eval(&program, &[(1, true), (2, false)]);
+    assert_eq!(values[2], Value::Bool(true));
 }
 
 #[test]

@@ -73,6 +73,9 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::And,
         operand_type: Some(DataType::Bool),
     },
+    // Também usado como OR estrutural quando o `Element` está sem operandos
+    // (`args`/`operand`/`rhs` vazios) numa rung com pistas: ele fecha um ramo
+    // paralelo em vez de operar tags.
     ElementSpec {
         alias: "OR",
         language: Language::Ladder,

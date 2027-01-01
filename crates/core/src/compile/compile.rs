@@ -39,8 +39,6 @@ pub enum CompileError {
     UnclosedBranch { row: u16 },
     MergeWithoutBranch { row: u16, col: u16 },
     BranchElementAfterMerge { row: u16, col: u16 },
-    ActionInBranch { row: u16 },
-    ElementAfterAction { row: u16, col: u16 },
     ExpressionTooDeep,
 }
 
@@ -345,8 +343,7 @@ impl<'a> Compiler<'a> {
                 has_condition: false,
             },
         );
-        let mut actions: Vec<Element> = Vec::new();
-        let mut action_seen = false;
+        let mut actions: Vec<Action> = Vec::new();
 
         let mut start = 0;
         while start < cells.len() {
@@ -365,12 +362,6 @@ impl<'a> Compiler<'a> {
                 .collect();
             merges.sort_by_key(|element| core::cmp::Reverse(element.row));
             for merge in merges {
-                if action_seen {
-                    return Err(CompileError::ElementAfterAction {
-                        row: merge.row,
-                        col: merge.col,
-                    });
-                }
                 let branch_row = merge.row.checked_add(1).ok_or(CompileError::SkippedLane {
                     row: merge.row,
                 })?;
@@ -454,12 +445,6 @@ impl<'a> Compiler<'a> {
                 if is_structural_or(element) {
                     continue;
                 }
-                if action_seen && !is_action(element.kind) {
-                    return Err(CompileError::ElementAfterAction {
-                        row: element.row,
-                        col: element.col,
-                    });
-                }
                 if is_condition(element.kind) {
                     let lane = lanes
                         .get_mut(&element.row)
@@ -469,11 +454,15 @@ impl<'a> Compiler<'a> {
                     lane.power = and_power(lane.power.clone(), condition);
                     lane.has_condition = true;
                 } else if is_action(element.kind) {
-                    if element.row != 0 {
-                        return Err(CompileError::ActionInBranch { row: element.row });
-                    }
-                    action_seen = true;
-                    actions.push(element.clone());
+                    let power = lanes
+                        .get(&element.row)
+                        .filter(|lane| lane.open)
+                        .map(|lane| lane.power.clone())
+                        .ok_or(CompileError::SkippedLane { row: element.row })?;
+                    actions.push(Action {
+                        element: element.clone(),
+                        power,
+                    });
                 } else {
                     return Err(CompileError::MissingOperand);
                 }
@@ -486,24 +475,45 @@ impl<'a> Compiler<'a> {
             return Err(CompileError::UnclosedBranch { row });
         }
 
-        let power = lanes
+        let final_power = lanes
             .get(&0)
             .map(|lane| lane.power.clone())
             .expect("pista principal existe");
-        let extra_stack = usize::from(actions.len() > 1);
-        if power_depth(&power) + extra_stack > 8 {
-            return Err(CompileError::ExpressionTooDeep);
-        }
 
         let mut code = Vec::with_capacity(rung.elements.len() * 2 + actions.len());
-        self.emit_power(&mut code, &power, scope)?;
-        let total_actions = actions.len();
-        for (index, element) in actions.iter().enumerate() {
-            if index + 1 < total_actions {
-                code.push(Instr::Dup);
+        let mut index = 0;
+        while index < actions.len() {
+            let power = actions[index].power.clone();
+            let mut end = index + 1;
+            while end < actions.len() && actions[end].power == power {
+                end += 1;
             }
-            let action = self.compile_action(element, scope, current_function, return_type)?;
-            code.push(action);
+            check_power_depth(&power, usize::from(end - index > 1))?;
+            self.emit_power(&mut code, &power, scope)?;
+            for action_index in index..end {
+                if action_index + 1 < end {
+                    code.push(Instr::Dup);
+                }
+                let action = self.compile_action(
+                    &actions[action_index].element,
+                    scope,
+                    current_function,
+                    return_type,
+                )?;
+                code.push(action);
+            }
+            index = end;
+        }
+
+        // Condições/merges finais depois da última ação (ou rung sem ações)
+        // ainda precisam ser avaliados/validados, como no caminho linear.
+        let trailing_power = actions
+            .last()
+            .map(|action| action.power != final_power)
+            .unwrap_or(true);
+        if trailing_power {
+            check_power_depth(&final_power, 0)?;
+            self.emit_power(&mut code, &final_power, scope)?;
         }
         Ok(code)
     }
@@ -765,7 +775,12 @@ struct Lane {
     has_condition: bool,
 }
 
-#[derive(Debug, Clone)]
+struct Action {
+    element: Element,
+    power: PowerExpr,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 enum PowerExpr {
     Const(bool),
     Condition(Element),
@@ -782,6 +797,14 @@ fn and_power(left: PowerExpr, right: PowerExpr) -> PowerExpr {
 
 fn or_power(left: PowerExpr, right: PowerExpr) -> PowerExpr {
     PowerExpr::Or(Box::new(left), Box::new(right))
+}
+
+fn check_power_depth(expr: &PowerExpr, extra_stack: usize) -> Result<(), CompileError> {
+    if power_depth(expr) + extra_stack > 8 {
+        Err(CompileError::ExpressionTooDeep)
+    } else {
+        Ok(())
+    }
 }
 
 fn power_depth(expr: &PowerExpr) -> usize {

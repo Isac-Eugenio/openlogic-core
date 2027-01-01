@@ -55,6 +55,35 @@ esp-generate --headless --skip-update-check \
   (`Vm`) → *output image* (GPIO) → publicar (`begin_scan`/`end_scan`).
 - `GpioIo`: os pinos do `esp-hal` são possuídos pelo setup/scan (ownership única).
 
+
+## Ramos paralelos no Ladder
+
+A rung pode usar a grade `(col, row)` para montar lógica série-paralela:
+
+- `row = 0` é a pista principal; `row > 0` são ramos paralelos abaixo dela.
+- O **split** é implícito: quando um ramo tem seu primeiro elemento na coluna
+  `c`, ele recebe o power flow da pista pai no início dessa coluna.
+- O **merge** é explícito: um `LadderElementKind::Or` **sem operandos**
+  (`args`, `operand` e `rhs` vazios) na pista pai combina o power flow da pista
+  pai com o da pista `row + 1`. Um OR com argumentos continua sendo a porta
+  lógica OR booleana.
+- Condições em série viram `AND`; ramos fechados pelo OR estrutural viram
+  `OR` no IR (`Instr::Or`). Ações podem ficar em qualquer pista e usam o power
+  flow da sua pista na coluna em que aparecem.
+- Rungs sem `row > 0` e sem OR estrutural continuam no caminho linear legado.
+
+Exemplo de `(A OR B) AND C -> M`:
+
+```text
+row 0: ──[A]──┐
+              ├──[OR]──[C]──(M)
+row 1: ──[B]──┘
+```
+
+Erros de compilação específicos: `DuplicateCell`, `SkippedLane`,
+`UnclosedBranch`, `MergeWithoutBranch`, `BranchElementAfterMerge` e
+`ExpressionTooDeep`.
+
 ## Validação
 
 ```bash

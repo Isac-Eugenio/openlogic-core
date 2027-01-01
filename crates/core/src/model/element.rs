@@ -12,7 +12,12 @@ impl Default for Element {
 
 /// Um item colocado na grade do diagrama.
 /// Terminais são booleanos; valores analógicos chegam como `Operand`.
-/// `rhs` é o segundo operando de `Equal`/`NotEqual`.
+/// `rhs` é o segundo operando de `Equal`/`NotEqual`/comparações ordenadas.
+///
+/// `row = 0` é a pista principal do rung; `row > 0` são ramos paralelos
+/// abaixo dela. Um `OR` sem operandos (`LadderElementKind::Or` com
+/// `args`/`operand`/`rhs` vazios) na pista pai é a junção (merge) que
+/// combina o fluxo da pista pai com o da pista `row + 1`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Element {
     pub kind: LadderElementKind,
