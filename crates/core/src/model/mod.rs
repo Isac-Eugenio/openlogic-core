@@ -10,6 +10,7 @@ pub use openlogic_protocol::wire::{
     PinDirection, PinPull, RungId, TagId, TagWire, TypeCategory, TypeInfo, Value,
 };
 
+pub mod counters;
 pub mod element;
 pub mod error;
 pub mod function;

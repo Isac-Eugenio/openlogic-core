@@ -17,7 +17,7 @@ firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPI
 ```
 
 A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
-`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 10`).
+`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 11`).
 
 ## Setup do alvo (`esp-generate`)
 
@@ -114,6 +114,31 @@ bit strings usam aritmética com wrap no tamanho do tipo; `Real`/`Double` usam
 IEEE 754; `Decimal` opera no inteiro escalado por `DECIMAL_SCALE`; divisão/resto
 por zero retorna `VmError::DivideByZero`. No IR, a ação vira
 `Instr::Math { op, args, dest }` com `MathOp`.
+
+### Contadores IEC 61131-3 (`CTU`, `CTD`, `CTUD`)
+
+Blocos de ação com estado persistente entre scans e detecção de borda de subida.
+Os pinos ficam em `Element.args` na ordem da declaração IEC (índices em
+`model::counters`); saídas precisam ser variáveis:
+
+- **CTU** (`args = [CU, R, PV, Q, CV]`):
+  - `CV` incrementa em borda de subida de `CU` (satura no máximo do tipo de `CV`);
+  - `R` zera `CV` (prioridade sobre `CU`);
+  - `Q := CV >= PV`.
+- **CTD** (`args = [CD, LD, PV, Q, CV]`):
+  - `LD` carrega `CV := PV` (prioridade sobre `CD`);
+  - `CV` decrementa em borda de subida de `CD` (satura no mínimo do tipo);
+  - `Q := CV <= 0`.
+- **CTUD** (`args = [CU, CD, R, LD, PV, QU, QD, CV]`):
+  - `R` zera (`CV := 0`) com prioridade sobre `LD`;
+  - `LD` carrega `CV := PV`;
+  - bordas de `CU` incrementam e de `CD` decrementam (bordas simultâneas se cancelam);
+  - `QU := CV >= PV` e `QD := CV <= 0`.
+
+`PV`/`CV` aceitam qualquer tipo inteiro/bit string (`Byte`, `Word`, `SInt`, `Int`,
+`DInt`, `LInt`, `USInt`, `UInt`, `UDInt`, `ULInt`) desde que do mesmo tipo; `CU`,
+`CD`, `R`, `LD`, `Q`, `QU`, `QD` são `Bool`. O estado de cada contador é alocado
+por ocorrência compilada (`state`) e convertido para `Instr::Counter` no IR.
 
 ## Ramos paralelos no Ladder
 

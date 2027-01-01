@@ -4,7 +4,7 @@
 
 use alloc::vec::Vec;
 
-use crate::ir::{CmpOp, Instr, IrOperand, IrProgram, MathOp, VarRef};
+use crate::ir::{CmpOp, CounterKind, Instr, IrOperand, IrProgram, MathOp, VarRef};
 use crate::model::{
     DataType, FunctionId, TagId, Value, DECIMAL_SCALE, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS,
 };
@@ -24,6 +24,7 @@ pub enum VmError {
     LocalOutsideFunction,
     ReturnOutsideFunction,
     DivideByZero,
+    CounterStateOutOfRange,
 }
 
 impl From<TagError> for VmError {
@@ -51,6 +52,13 @@ enum Outcome {
     Returned(Option<Value>),
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct CounterState {
+    cv: i128,
+    prev_cu: bool,
+    prev_cd: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Vm {
     ir: IrProgram,
@@ -59,6 +67,7 @@ pub struct Vm {
     frames: Vec<Frame>,
     locals: Vec<Value>,
     initials: Vec<Value>,
+    counters: Vec<CounterState>,
 }
 
 impl Vm {
@@ -70,6 +79,20 @@ impl Vm {
             .max()
             .unwrap_or(0);
         let capacity = max_slots.saturating_mul(MAX_CALL_DEPTH);
+        let mut counter_slots: u16 = 0;
+        let rungs = ir
+            .rungs
+            .iter()
+            .chain(ir.functions.iter().flat_map(|function| function.rungs.iter()));
+        for rung in rungs {
+            for instr in &rung.code {
+                if let Instr::Counter { state, .. } = instr {
+                    counter_slots = counter_slots.max(state.saturating_add(1));
+                }
+            }
+        }
+        let mut counters = Vec::with_capacity(counter_slots as usize);
+        counters.resize(counter_slots as usize, CounterState::default());
         Self {
             ir,
             scan: 0,
@@ -77,6 +100,7 @@ impl Vm {
             frames: Vec::with_capacity(MAX_CALL_DEPTH),
             locals: Vec::with_capacity(capacity),
             initials: Vec::with_capacity(capacity),
+            counters,
         }
     }
 
@@ -112,6 +136,7 @@ impl Vm {
             frames: &mut self.frames,
             locals: &mut self.locals,
             initials: &mut self.initials,
+            counters: &mut self.counters,
         };
         match machine.eval_program(tags)? {
             Outcome::Normal => {}
@@ -127,6 +152,7 @@ struct Machine<'a> {
     frames: &'a mut Vec<Frame>,
     locals: &'a mut Vec<Value>,
     initials: &'a mut Vec<Value>,
+    counters: &'a mut Vec<CounterState>,
 }
 
 impl<'a> Machine<'a> {
@@ -209,6 +235,103 @@ impl<'a> Machine<'a> {
                         }
                         let result = eval_math(*op, &values)?;
                         self.set_var(*dest, result, tags)?;
+                    }
+                }
+                Instr::Counter {
+                    kind,
+                    state,
+                    cu,
+                    cd,
+                    r,
+                    ld,
+                    pv,
+                    q,
+                    qu,
+                    qd,
+                    cv,
+                } => {
+                    let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
+                    if enabled {
+                        let cu_value = self.counter_bool_operand(*cu, tags)?;
+                        let cd_value = self.counter_bool_operand(*cd, tags)?;
+                        let r_value = self.counter_bool_operand(*r, tags)?;
+                        let ld_value = self.counter_bool_operand(*ld, tags)?;
+                        let pv_value = self.resolve_operand(*pv, tags)?;
+                        let data_type = pv_value.data_type();
+                        let Some((min, max)) = data_type.integer_range() else {
+                            return Err(VmError::TypeMismatch);
+                        };
+                        let pv_int = value_as_counter_integer(pv_value)?;
+                        let slot = self
+                            .counters
+                            .get_mut(*state as usize)
+                            .ok_or(VmError::CounterStateOutOfRange)?;
+                        let mut counter_value = slot.cv;
+                        let q_value;
+                        let qu_value;
+                        let qd_value;
+                        match kind {
+                            CounterKind::Ctu => {
+                                let rising = cu_value && !slot.prev_cu;
+                                slot.prev_cu = cu_value;
+                                if r_value {
+                                    counter_value = 0;
+                                } else if rising {
+                                    counter_value = (counter_value + 1).min(max);
+                                }
+                                counter_value = counter_value.clamp(min, max);
+                                q_value = Some(counter_value >= pv_int);
+                                qu_value = None;
+                                qd_value = None;
+                            }
+                            CounterKind::Ctd => {
+                                let rising = cd_value && !slot.prev_cd;
+                                slot.prev_cd = cd_value;
+                                if ld_value {
+                                    counter_value = pv_int;
+                                } else if rising {
+                                    counter_value = (counter_value - 1).max(min);
+                                }
+                                counter_value = counter_value.clamp(min, max);
+                                q_value = Some(counter_value <= 0);
+                                qu_value = None;
+                                qd_value = None;
+                            }
+                            CounterKind::Ctud => {
+                                let cu_rising = cu_value && !slot.prev_cu;
+                                let cd_rising = cd_value && !slot.prev_cd;
+                                slot.prev_cu = cu_value;
+                                slot.prev_cd = cd_value;
+                                if r_value {
+                                    counter_value = 0;
+                                } else if ld_value {
+                                    counter_value = pv_int;
+                                } else {
+                                    if cu_rising {
+                                        counter_value = (counter_value + 1).min(max);
+                                    }
+                                    if cd_rising {
+                                        counter_value = (counter_value - 1).max(min);
+                                    }
+                                }
+                                counter_value = counter_value.clamp(min, max);
+                                q_value = None;
+                                qu_value = Some(counter_value >= pv_int);
+                                qd_value = Some(counter_value <= 0);
+                            }
+                        }
+                        slot.cv = counter_value;
+                        if let (Some(var), Some(value)) = (q, q_value) {
+                            self.set_var(*var, Value::Bool(value), tags)?;
+                        }
+                        if let (Some(var), Some(value)) = (qu, qu_value) {
+                            self.set_var(*var, Value::Bool(value), tags)?;
+                        }
+                        if let (Some(var), Some(value)) = (qd, qd_value) {
+                            self.set_var(*var, Value::Bool(value), tags)?;
+                        }
+                        let cv_value = Value::from_bits(data_type, counter_value as u64);
+                        self.set_var(*cv, cv_value, tags)?;
                     }
                 }
                 Instr::Call {
@@ -391,6 +514,20 @@ impl<'a> Machine<'a> {
         }
     }
 
+    fn counter_bool_operand<B: TagBackend>(
+        &self,
+        operand: Option<IrOperand>,
+        tags: &B,
+    ) -> Result<bool, VmError> {
+        match operand {
+            None => Ok(false),
+            Some(operand) => match self.resolve_operand(operand, tags)? {
+                Value::Bool(value) => Ok(value),
+                _ => Err(VmError::TypeMismatch),
+            },
+        }
+    }
+
     fn compare<B: TagBackend>(
         &self,
         lhs: IrOperand,
@@ -401,6 +538,20 @@ impl<'a> Machine<'a> {
         let a = self.resolve_operand(lhs, tags)?;
         let b = self.resolve_operand(rhs, tags)?;
         compare_values(a, b, op)
+    }
+}
+
+fn value_as_counter_integer(value: Value) -> Result<i128, VmError> {
+    match value {
+        Value::Byte(v) | Value::USInt(v) => Ok(v as i128),
+        Value::Word(v) | Value::UInt(v) => Ok(v as i128),
+        Value::DWord(v) | Value::UDInt(v) => Ok(v as i128),
+        Value::LWord(v) | Value::ULInt(v) => Ok(v as i128),
+        Value::SInt(v) => Ok(v as i128),
+        Value::Int(v) => Ok(v as i128),
+        Value::DInt(v) => Ok(v as i128),
+        Value::LInt(v) => Ok(v as i128),
+        _ => Err(VmError::TypeMismatch),
     }
 }
 

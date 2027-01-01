@@ -66,6 +66,12 @@ pub enum LadderElementKind {
     Div = 24,
     /// Ação analógica: resto de `args[0] % args[1]` no destino.
     Mod = 25,
+    /// Contador crescente IEC 61131-3 (CU, R, PV -> Q, CV).
+    Ctu = 26,
+    /// Contador decrescente IEC 61131-3 (CD, LD, PV -> Q, CV).
+    Ctd = 27,
+    /// Contador crescente/decrescente IEC 61131-3 (CU, CD, R, LD, PV -> QU, QD, CV).
+    Ctud = 28,
 }
 
 /// Casas decimais do tipo `Decimal` (inteiro escalado por 10^4).

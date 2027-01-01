@@ -172,6 +172,24 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::Mod,
         operand_type: None,
     },
+    ElementSpec {
+        alias: "CTU",
+        language: Language::Ladder,
+        kind: LadderElementKind::Ctu,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "CTD",
+        language: Language::Ladder,
+        kind: LadderElementKind::Ctd,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "CTUD",
+        language: Language::Ladder,
+        kind: LadderElementKind::Ctud,
+        operand_type: None,
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

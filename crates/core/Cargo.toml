@@ -53,3 +53,7 @@ path = "../../tests/types.rs"
 [[test]]
 name = "math_ops"
 path = "../../tests/math_ops.rs"
+
+[[test]]
+name = "counters"
+path = "../../tests/counters.rs"

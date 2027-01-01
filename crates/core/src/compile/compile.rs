@@ -2,7 +2,9 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-use crate::ir::{CmpOp, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, VarRef};
+use crate::ir::{
+    CmpOp, CounterKind, FunctionCode, Instr, IrOperand, IrProgram, MathOp, RungCode, VarRef,
+};
 use crate::model::{
     Binding, DataType, Element, Function, FunctionId, LadderElementKind, Operand, Program, Rung,
     TagId, TagWire, TargetError, Value, MAX_ELEMENT_ARGS, MAX_FUNCTION_ARGS,
@@ -37,6 +39,11 @@ pub enum CompileError {
     MathTypeMismatch { index: usize, expected: DataType, got: DataType },
     MathDestinationMustBeVariable,
     MathUnsupportedType { data_type: DataType },
+    CounterArgumentCount { expected: usize, got: usize },
+    CounterTypeMismatch { pin: usize, expected: DataType, got: DataType },
+    CounterOutputMustBeVariable { pin: usize },
+    CounterUnsupportedValueType { pin: usize, data_type: DataType },
+    TooManyCounters,
     ReturnOutsideFunction,
     CallCycle,
     DuplicateCell { row: u16, col: u16 },
@@ -84,6 +91,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
         program,
         function_map,
         edges: BTreeMap::new(),
+        next_counter_state: 0,
     };
     for function in &program.functions {
         compiler.edges.insert(function.id, Vec::new());
@@ -259,6 +267,7 @@ struct Compiler<'a> {
     program: &'a Program,
     function_map: BTreeMap<FunctionId, usize>,
     edges: BTreeMap<FunctionId, Vec<FunctionId>>,
+    next_counter_state: u16,
 }
 
 impl<'a> Compiler<'a> {
@@ -690,6 +699,15 @@ impl<'a> Compiler<'a> {
             | LadderElementKind::Mod => {
                 self.compile_math(element, scope, math_op(element.kind))
             }
+            LadderElementKind::Ctu => {
+                self.compile_counter(element, scope, CounterKind::Ctu)
+            }
+            LadderElementKind::Ctd => {
+                self.compile_counter(element, scope, CounterKind::Ctd)
+            }
+            LadderElementKind::Ctud => {
+                self.compile_counter(element, scope, CounterKind::Ctud)
+            }
             LadderElementKind::Function => {
                 self.compile_call(element, scope, current_function)
             }
@@ -740,6 +758,105 @@ impl<'a> Compiler<'a> {
             let _ = args.push(arg_ir);
         }
         Ok(Instr::Math { op, args, dest })
+    }
+
+    fn compile_counter(
+        &mut self,
+        element: &Element,
+        scope: &Scope,
+        kind: CounterKind,
+    ) -> Result<Instr, CompileError> {
+        let expected = match kind {
+            CounterKind::Ctu | CounterKind::Ctd => 5,
+            CounterKind::Ctud => 8,
+        };
+        if element.args.len() != expected {
+            return Err(CompileError::CounterArgumentCount {
+                expected,
+                got: element.args.len(),
+            });
+        }
+        let args = element.args.clone();
+        let (cu_idx, cd_idx, r_idx, ld_idx, pv_idx, q_idx, qu_idx, qd_idx, cv_idx) = match kind {
+            CounterKind::Ctu => (Some(0), None, Some(1), None, 2, Some(3), None, None, 4),
+            CounterKind::Ctd => (None, Some(0), None, Some(1), 2, Some(3), None, None, 4),
+            CounterKind::Ctud => (
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                4,
+                None,
+                Some(5),
+                Some(6),
+                7,
+            ),
+        };
+
+        let cu = match cu_idx {
+            Some(index) => Some(counter_bool_input(scope, self.program, args[index], index)?),
+            None => None,
+        };
+        let cd = match cd_idx {
+            Some(index) => Some(counter_bool_input(scope, self.program, args[index], index)?),
+            None => None,
+        };
+        let r = match r_idx {
+            Some(index) => Some(counter_bool_input(scope, self.program, args[index], index)?),
+            None => None,
+        };
+        let ld = match ld_idx {
+            Some(index) => Some(counter_bool_input(scope, self.program, args[index], index)?),
+            None => None,
+        };
+
+        let (pv, pv_type) = scope.resolve_operand(args[pv_idx], self.program)?;
+        if pv_type.integer_range().is_none() {
+            return Err(CompileError::CounterUnsupportedValueType {
+                pin: pv_idx,
+                data_type: pv_type,
+            });
+        }
+        let (cv, cv_type) = counter_output_var(scope, self.program, args[cv_idx], cv_idx)?;
+        if cv_type != pv_type {
+            return Err(CompileError::CounterTypeMismatch {
+                pin: cv_idx,
+                expected: pv_type,
+                got: cv_type,
+            });
+        }
+        let q = match q_idx {
+            Some(index) => Some(counter_output_bool(scope, self.program, args[index], index)?),
+            None => None,
+        };
+        let qu = match qu_idx {
+            Some(index) => Some(counter_output_bool(scope, self.program, args[index], index)?),
+            None => None,
+        };
+        let qd = match qd_idx {
+            Some(index) => Some(counter_output_bool(scope, self.program, args[index], index)?),
+            None => None,
+        };
+
+        let state = self.next_counter_state;
+        self.next_counter_state = self
+            .next_counter_state
+            .checked_add(1)
+            .ok_or(CompileError::TooManyCounters)?;
+
+        Ok(Instr::Counter {
+            kind,
+            state,
+            cu,
+            cd,
+            r,
+            ld,
+            pv,
+            q,
+            qu,
+            qd,
+            cv,
+        })
     }
 
     fn compile_call(
@@ -834,6 +951,53 @@ impl<'a> Compiler<'a> {
             (None, None) => Ok(Instr::Return(None)),
         }
     }
+}
+
+fn counter_bool_input(
+    scope: &Scope,
+    program: &Program,
+    operand: Operand,
+    pin: usize,
+) -> Result<IrOperand, CompileError> {
+    let (ir, data_type) = scope.resolve_operand(operand, program)?;
+    if data_type != DataType::Bool {
+        return Err(CompileError::CounterTypeMismatch {
+            pin,
+            expected: DataType::Bool,
+            got: data_type,
+        });
+    }
+    Ok(ir)
+}
+
+fn counter_output_var(
+    scope: &Scope,
+    program: &Program,
+    operand: Operand,
+    pin: usize,
+) -> Result<(VarRef, DataType), CompileError> {
+    let (ir, data_type) = scope.resolve_operand(operand, program)?;
+    let IrOperand::Var(var) = ir else {
+        return Err(CompileError::CounterOutputMustBeVariable { pin });
+    };
+    Ok((var, data_type))
+}
+
+fn counter_output_bool(
+    scope: &Scope,
+    program: &Program,
+    operand: Operand,
+    pin: usize,
+) -> Result<VarRef, CompileError> {
+    let (var, data_type) = counter_output_var(scope, program, operand, pin)?;
+    if data_type != DataType::Bool {
+        return Err(CompileError::CounterTypeMismatch {
+            pin,
+            expected: DataType::Bool,
+            got: data_type,
+        });
+    }
+    Ok(var)
 }
 
 /// `OR` sem operandos em uma rung com layout de pistas é a junção estrutural
@@ -949,6 +1113,9 @@ fn is_action(kind: LadderElementKind) -> bool {
             | LadderElementKind::Mul
             | LadderElementKind::Div
             | LadderElementKind::Mod
+            | LadderElementKind::Ctu
+            | LadderElementKind::Ctd
+            | LadderElementKind::Ctud
             | LadderElementKind::Function
             | LadderElementKind::Return
     )

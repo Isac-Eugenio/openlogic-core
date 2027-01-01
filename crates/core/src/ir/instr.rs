@@ -30,6 +30,15 @@ pub enum MathOp {
     Mod = 5,
 }
 
+/// Contador IEC 61131-3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum CounterKind {
+    Ctu = 0,
+    Ctd = 1,
+    Ctud = 2,
+}
+
 /// Referência de variável no IR: tag global ou slot local do frame atual.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VarRef {
@@ -75,6 +84,21 @@ pub enum Instr {
         op: MathOp,
         args: heapless::Vec<IrOperand, MAX_ELEMENT_ARGS>,
         dest: VarRef,
+    },
+    /// Contador IEC: se o topo da pilha for `true`, executa o bloco com detecção
+    /// de borda de subida persistida por `state`.
+    Counter {
+        kind: CounterKind,
+        state: u16,
+        cu: Option<IrOperand>,
+        cd: Option<IrOperand>,
+        r: Option<IrOperand>,
+        ld: Option<IrOperand>,
+        pv: IrOperand,
+        q: Option<VarRef>,
+        qu: Option<VarRef>,
+        qd: Option<VarRef>,
+        cv: VarRef,
     },
     /// Ação de rung: se o topo da pilha for `true`, chama a função. `dest` recebe
     /// o retorno quando a função retorna `Some(value)`; se retornar `None`, fica inalterado.
