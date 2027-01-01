@@ -388,36 +388,43 @@ impl<'a> Machine<'a> {
 }
 
 fn compare_values(a: Value, b: Value, op: CmpOp) -> Result<bool, VmError> {
+    if a.data_type() != b.data_type() {
+        return Err(VmError::TypeMismatch);
+    }
+    match op {
+        CmpOp::Eq => return Ok(a == b),
+        CmpOp::Ne => return Ok(a != b),
+        _ => {}
+    }
+    macro_rules! ordered {
+        ($a:expr, $b:expr) => {
+            Ok(match op {
+                CmpOp::Gt => $a > $b,
+                CmpOp::Ge => $a >= $b,
+                CmpOp::Lt => $a < $b,
+                CmpOp::Le => $a <= $b,
+                CmpOp::Eq | CmpOp::Ne => unreachable!(),
+            })
+        };
+    }
     match (a, b) {
-        (Value::Bool(a), Value::Bool(b)) => Ok(match op {
-            CmpOp::Eq => a == b,
-            CmpOp::Ne => a != b,
-            _ => return Err(VmError::TypeMismatch),
-        }),
-        (Value::Int(a), Value::Int(b)) => Ok(match op {
-            CmpOp::Eq => a == b,
-            CmpOp::Ne => a != b,
-            CmpOp::Gt => a > b,
-            CmpOp::Ge => a >= b,
-            CmpOp::Lt => a < b,
-            CmpOp::Le => a <= b,
-        }),
-        (Value::Real(a), Value::Real(b)) => Ok(match op {
-            CmpOp::Eq => a == b,
-            CmpOp::Ne => a != b,
-            CmpOp::Gt => a > b,
-            CmpOp::Ge => a >= b,
-            CmpOp::Lt => a < b,
-            CmpOp::Le => a <= b,
-        }),
-        (Value::Time(a), Value::Time(b)) => Ok(match op {
-            CmpOp::Eq => a == b,
-            CmpOp::Ne => a != b,
-            CmpOp::Gt => a > b,
-            CmpOp::Ge => a >= b,
-            CmpOp::Lt => a < b,
-            CmpOp::Le => a <= b,
-        }),
+        (Value::Bool(_), _) => Err(VmError::TypeMismatch),
+        (Value::Byte(a), Value::Byte(b)) => ordered!(a, b),
+        (Value::Word(a), Value::Word(b)) => ordered!(a, b),
+        (Value::DWord(a), Value::DWord(b)) => ordered!(a, b),
+        (Value::LWord(a), Value::LWord(b)) => ordered!(a, b),
+        (Value::SInt(a), Value::SInt(b)) => ordered!(a, b),
+        (Value::Int(a), Value::Int(b)) => ordered!(a, b),
+        (Value::DInt(a), Value::DInt(b)) => ordered!(a, b),
+        (Value::LInt(a), Value::LInt(b)) => ordered!(a, b),
+        (Value::USInt(a), Value::USInt(b)) => ordered!(a, b),
+        (Value::UInt(a), Value::UInt(b)) => ordered!(a, b),
+        (Value::UDInt(a), Value::UDInt(b)) => ordered!(a, b),
+        (Value::ULInt(a), Value::ULInt(b)) => ordered!(a, b),
+        (Value::Real(a), Value::Real(b)) => ordered!(a, b),
+        (Value::Double(a), Value::Double(b)) => ordered!(a, b),
+        (Value::Decimal(a), Value::Decimal(b)) => ordered!(a, b),
+        (Value::Time(a), Value::Time(b)) => ordered!(a, b),
         _ => Err(VmError::TypeMismatch),
     }
 }

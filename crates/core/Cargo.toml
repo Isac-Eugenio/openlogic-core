@@ -45,3 +45,7 @@ path = "../../tests/boolean_ops.rs"
 [[test]]
 name = "parallel_branches"
 path = "../../tests/parallel_branches.rs"
+
+[[test]]
+name = "types"
+path = "../../tests/types.rs"

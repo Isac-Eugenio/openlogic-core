@@ -17,7 +17,7 @@ firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPI
 ```
 
 A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
-`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 4`).
+`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 9`).
 
 ## Setup do alvo (`esp-generate`)
 
@@ -48,13 +48,57 @@ esp-generate --headless --skip-update-check \
 
 - `TagMeta`: nome, tipo, valor inicial e `Option<Binding>` (ex.: `GpioConfig` com
   pin/direção/pull), imutáveis depois do `LoadIr` — zero lock.
-- `SharedTags<N>`: um `AtomicU32` por valor (`Bool`/`Int`/`Real`/`Time` cabem em 32 bits)
-  + `scan_seq` (seqlock). Sem `Mutex`, sem cópia da tabela no scan.
+- `SharedTags<N>`: um `AtomicU64` por valor (todos os escalares, inclusive `Double`/`Decimal`/`LInt`,
+  cabem em 64 bits) + `scan_seq` (seqlock). Sem `Mutex`, sem cópia da tabela no scan.
 - `Mailbox<N>`: fila SPSC lock-free (`heapless::spsc`) para `SetTag` vindos da IDE.
 - `ScanCycle<N>`: um ciclo = drenar mailbox → *input image* (GPIO) → avaliar rungs
   (`Vm`) → *output image* (GPIO) → publicar (`begin_scan`/`end_scan`).
 - `GpioIo`: os pinos do `esp-hal` são possuídos pelo setup/scan (ownership única).
 
+
+## Tipos do CLP
+
+O catálogo escalar fica em `openlogic_protocol::wire::DataType` (re-exportado por
+`openlogic_core::model`) e os descritores compostos em
+`openlogic_core::model::types::PlcType`.
+
+| Tipo | Bits | Bytes | Categoria | Observação |
+| --- | ---: | ---: | --- | --- |
+| `BOOL` | 1 | 1 | Bool | booleano |
+| `BYTE` | 8 | 1 | BitString | 0..255 |
+| `WORD` | 16 | 2 | BitString | 0..65535 |
+| `DWORD` | 32 | 4 | BitString | 0..2^32-1 |
+| `LWORD` | 64 | 8 | BitString | 0..2^64-1 |
+| `SINT` | 8 | 1 | SignedInteger | -128..127 |
+| `INT` | 16 | 2 | SignedInteger | -32768..32767 |
+| `DINT` | 32 | 4 | SignedInteger | 32 bits com sinal |
+| `LINT` / `BIGINT` | 64 | 8 | SignedInteger | alias `BIGINT`/`INT64` |
+| `USINT` | 8 | 1 | UnsignedInteger | alias `UINT8` |
+| `UINT` | 16 | 2 | UnsignedInteger | alias `UINT16` |
+| `UDINT` | 32 | 4 | UnsignedInteger | alias `UINT32` |
+| `ULINT` | 64 | 8 | UnsignedInteger | alias `UINT64` |
+| `REAL` | 32 | 4 | Float | IEEE 754 `f32` |
+| `DOUBLE` / `LREAL` | 64 | 8 | Float | IEEE 754 `f64`; alias `LREAL`/`FLOAT64` |
+| `DECIMAL` | 64 | 8 | Decimal | inteiro escalado por `DECIMAL_SCALE = 10_000` (4 casas) |
+| `TIME` | 32 | 4 | Time | duração em ms |
+
+Cada `DataType` expõe `info()` (`name`, `aliases`, `bits`, `bytes`, `signed`,
+`category`) e helpers como `bits()`, `byte_size()`, `is_ordered()`,
+`is_integer()`, `integer_range()`, `default_value()` e `from_name()`
+(`"BIGINT"`, `"LReal"`, `"INT32"`, etc.).
+
+### Estruturas compostas (`PlcType`)
+
+- `Scalar(DataType)`;
+- `Array { element, length }` — `ARRAY[0..length-1] OF T` (bits empacotados);
+- `Struct { name, fields }` — UDT/STRUCT com até 64 campos;
+- `Enum { name, base, variants }` — base inteira/bit string, até 64 variantes;
+- `Text { max_len }` — `STRING[max_len]` com terminador.
+
+Limites e validações: profundidade máxima 8, 4096 bytes por tipo, arrays não
+vazios, campos/variantes únicos, variantes dentro do intervalo da base.
+`Value` representa todos os escalares e `SharedTags` armazena até 64 bits por
+tag com `AtomicU64`.
 
 ## Ramos paralelos no Ladder
 

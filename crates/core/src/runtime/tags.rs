@@ -7,7 +7,7 @@
 use alloc::collections::BTreeMap;
 
 use core::cell::Cell;
-use portable_atomic::{AtomicU32, Ordering};
+use portable_atomic::{AtomicU32, AtomicU64, Ordering};
 
 use crate::model::{Binding, DataType, TagId, TagWire, Value};
 
@@ -74,24 +74,6 @@ fn check_type(meta: &TagMeta, value: Value) -> Result<(), TagError> {
     Ok(())
 }
 
-fn encode(value: Value) -> u32 {
-    match value {
-        Value::Bool(b) => b as u32,
-        Value::Int(i) => i as u32,
-        Value::Real(f) => f.to_bits(),
-        Value::Time(t) => t,
-    }
-}
-
-fn decode(data_type: DataType, bits: u32) -> Value {
-    match data_type {
-        DataType::Bool => Value::Bool(bits != 0),
-        DataType::Int => Value::Int(bits as i32),
-        DataType::Real => Value::Real(f32::from_bits(bits)),
-        DataType::Time => Value::Time(bits),
-    }
-}
-
 /// Tabela single-threaded: `Cell` evita `&mut` sem precisar de lock.
 #[derive(Debug, Default)]
 pub struct TagStore {
@@ -153,7 +135,7 @@ impl TagBackend for TagStore {
 /// - `get`/`set` são `O(1)` atômicos por valor, sem `Mutex` e sem cópia de tabela.
 pub struct SharedTags<const N: usize> {
     meta: [Option<TagMeta>; N],
-    values: [AtomicU32; N],
+    values: [AtomicU64; N],
     scan_seq: AtomicU32,
 }
 
@@ -167,7 +149,7 @@ impl<const N: usize> SharedTags<N> {
     pub fn new() -> Self {
         Self {
             meta: core::array::from_fn(|_| None),
-            values: core::array::from_fn(|_| AtomicU32::new(0)),
+            values: core::array::from_fn(|_| AtomicU64::new(0)),
             scan_seq: AtomicU32::new(0),
         }
     }
@@ -179,7 +161,7 @@ impl<const N: usize> SharedTags<N> {
         let mut table = Self::new();
         for (i, tag) in tags.iter().enumerate() {
             table.meta[i] = Some(TagMeta::from_wire(tag));
-            table.values[i] = AtomicU32::new(encode(tag.value));
+            table.values[i] = AtomicU64::new(tag.value.to_bits());
         }
         Ok(table)
     }
@@ -193,14 +175,17 @@ impl<const N: usize> SharedTags<N> {
     pub fn get(&self, id: TagId) -> Option<Value> {
         let idx = self.index_of(id)?;
         let meta = self.meta[idx].as_ref()?;
-        Some(decode(meta.data_type, self.values[idx].load(Ordering::Relaxed)))
+        Some(Value::from_bits(
+            meta.data_type,
+            self.values[idx].load(Ordering::Relaxed),
+        ))
     }
 
     pub fn set(&self, id: TagId, value: Value) -> Result<(), TagError> {
         let idx = self.index_of(id).ok_or(TagError::Unknown(id))?;
         let meta = self.meta[idx].as_ref().ok_or(TagError::Unknown(id))?;
         check_type(meta, value)?;
-        self.values[idx].store(encode(value), Ordering::Release);
+        self.values[idx].store(value.to_bits(), Ordering::Release);
         Ok(())
     }
 
@@ -217,7 +202,7 @@ impl<const N: usize> SharedTags<N> {
             for (idx, slot) in self.meta.iter().enumerate() {
                 if let Some(meta) = slot {
                     let bits = self.values[idx].load(Ordering::Relaxed);
-                    let _ = snap.push(meta.to_wire(decode(meta.data_type, bits)));
+                    let _ = snap.push(meta.to_wire(Value::from_bits(meta.data_type, bits)));
                 }
             }
             let s2 = self.scan_seq.load(Ordering::Acquire);

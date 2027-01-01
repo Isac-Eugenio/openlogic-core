@@ -16,6 +16,7 @@ pub enum CompileError {
     UnknownTag(TagId),
     TypeMismatch { tag: TagId, expected: DataType },
     CompareTypeMismatch { lhs: DataType, rhs: DataType },
+    OrderedCompareNotAllowed { data_type: DataType },
     InvalidGpio(TagId),
     ProgramTooLarge,
     ExpectedBool { got: DataType },
@@ -233,6 +234,13 @@ impl Scope {
             return Err(CompileError::CompareTypeMismatch {
                 lhs: lhs_type,
                 rhs: rhs_type,
+            });
+        }
+        if matches!(op, CmpOp::Gt | CmpOp::Ge | CmpOp::Lt | CmpOp::Le)
+            && !lhs_type.is_ordered()
+        {
+            return Err(CompileError::OrderedCompareNotAllowed {
+                data_type: lhs_type,
             });
         }
         Ok(Instr::LoadCompare {
