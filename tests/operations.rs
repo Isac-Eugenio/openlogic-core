@@ -123,6 +123,53 @@ fn equal_and_not_equal_drive_coils() {
 }
 
 #[test]
+fn ordered_comparisons_work_for_numbers() {
+    // Testa GT/GE/LT/LE direto pelo IR (compilação usa o mesmo LoadCompare/CmpOp).
+    use openlogic_core::model::LadderElementKind as Kind;
+    for (kind, op) in [
+        (Kind::Greater, CmpOp::Gt),
+        (Kind::GreaterEqual, CmpOp::Ge),
+        (Kind::Less, CmpOp::Lt),
+        (Kind::LessEqual, CmpOp::Le),
+    ] {
+        let program = Program {
+            target: TargetSetup::default(),
+            tags: vec![
+                Tag::new(1, "valor", Value::Int(10)),
+                Tag::new(2, "saida", Value::Bool(false)),
+            ],
+            functions: vec![],
+            rungs: vec![Rung {
+                id: 1,
+                elements: vec![
+                    el(kind, Operand::Tag(1), Some(Operand::Literal(Value::Int(10)))),
+                    el(LadderElementKind::Coil, Operand::Tag(2), None),
+                ],
+            }],
+        };
+        let ir = compile(&program).unwrap();
+        assert_eq!(
+            ir.rungs[0].code[0],
+            Instr::LoadCompare {
+                lhs: IrOperand::Var(VarRef::Global(1)),
+                rhs: IrOperand::Literal(Value::Int(10)),
+                op,
+            }
+        );
+        let mut rt = ScanCycle::<8>::new(ir).unwrap();
+        let mut io = NoIo;
+        rt.tags.set(1, Value::Int(9)).unwrap();
+        rt.run_once(&mut io).unwrap();
+        let expected_low = matches!(kind, Kind::Less | Kind::LessEqual);
+        assert_eq!(rt.tags.get(2), Some(Value::Bool(expected_low)), "{kind:?} 9");
+        rt.tags.set(1, Value::Int(11)).unwrap();
+        rt.run_once(&mut io).unwrap();
+        let expected_high = matches!(kind, Kind::Greater | Kind::GreaterEqual);
+        assert_eq!(rt.tags.get(2), Some(Value::Bool(expected_high)), "{kind:?} 11");
+    }
+}
+
+#[test]
 fn compare_validates_second_operand_and_types() {
     let mut program = compare_program(LadderElementKind::Equal);
     program.rungs[0].elements[0].rhs = None;

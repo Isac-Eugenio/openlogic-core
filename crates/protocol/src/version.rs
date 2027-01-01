@@ -2,4 +2,4 @@
 ///
 /// Como o postcard não é auto-descritivo, uma versão divergente significa
 /// decodificação silenciosa de lixo; o decoder rejeita envelopes de outras versões.
-pub const PROTOCOL_VERSION: u8 = 7;
+pub const PROTOCOL_VERSION: u8 = 8;

@@ -45,6 +45,14 @@ pub enum LadderElementKind {
     Nand = 13,
     Nor = 14,
     Xnor = 15,
+    /// Comparações ordenadas (analógicas/numéricas): lhs > rhs.
+    Greater = 16,
+    /// lhs >= rhs.
+    GreaterEqual = 17,
+    /// lhs < rhs.
+    Less = 18,
+    /// lhs <= rhs.
+    LessEqual = 19,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

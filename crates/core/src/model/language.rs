@@ -109,6 +109,30 @@ pub const LADDER_SPECS: &[ElementSpec] = &[
         kind: LadderElementKind::Xnor,
         operand_type: Some(DataType::Bool),
     },
+    ElementSpec {
+        alias: "GT",
+        language: Language::Ladder,
+        kind: LadderElementKind::Greater,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "GE",
+        language: Language::Ladder,
+        kind: LadderElementKind::GreaterEqual,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "LT",
+        language: Language::Ladder,
+        kind: LadderElementKind::Less,
+        operand_type: None,
+    },
+    ElementSpec {
+        alias: "LE",
+        language: Language::Ladder,
+        kind: LadderElementKind::LessEqual,
+        operand_type: None,
+    },
 ];
 
 pub fn spec_for(kind: LadderElementKind) -> Option<&'static ElementSpec> {

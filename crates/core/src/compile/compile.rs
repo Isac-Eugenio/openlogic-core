@@ -308,6 +308,18 @@ impl<'a> Compiler<'a> {
             LadderElementKind::NotEqual => {
                 code.push(scope.compare(element, self.program, CmpOp::Ne)?);
             }
+            LadderElementKind::Greater => {
+                code.push(scope.compare(element, self.program, CmpOp::Gt)?);
+            }
+            LadderElementKind::GreaterEqual => {
+                code.push(scope.compare(element, self.program, CmpOp::Ge)?);
+            }
+            LadderElementKind::Less => {
+                code.push(scope.compare(element, self.program, CmpOp::Lt)?);
+            }
+            LadderElementKind::LessEqual => {
+                code.push(scope.compare(element, self.program, CmpOp::Le)?);
+            }
             LadderElementKind::And
             | LadderElementKind::Or
             | LadderElementKind::Xor
@@ -497,6 +509,10 @@ fn is_condition(kind: LadderElementKind) -> bool {
             | LadderElementKind::NormalClosed
             | LadderElementKind::Equal
             | LadderElementKind::NotEqual
+            | LadderElementKind::Greater
+            | LadderElementKind::GreaterEqual
+            | LadderElementKind::Less
+            | LadderElementKind::LessEqual
             | LadderElementKind::And
             | LadderElementKind::Or
             | LadderElementKind::Xor
