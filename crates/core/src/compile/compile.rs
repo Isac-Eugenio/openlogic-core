@@ -548,12 +548,32 @@ impl<'a> Compiler<'a> {
         scope: &Scope,
     ) -> Result<(), CompileError> {
         match element.kind {
-            LadderElementKind::NormalOpen => {
-                code.push(Instr::LoadBool(scope.bool_var(element, self.program)?));
-            }
-            LadderElementKind::NormalClosed => {
-                code.push(Instr::LoadNot(scope.bool_var(element, self.program)?));
-            }
+            LadderElementKind::NormalOpen => match element.operand {
+                Some(Operand::Tag(_)) => {
+                    code.push(Instr::LoadBool(scope.bool_var(element, self.program)?));
+                }
+                Some(Operand::Literal(Value::Bool(value))) => code.push(Instr::LoadConst(value)),
+                Some(Operand::Literal(other)) => {
+                    return Err(CompileError::ExpectedBool {
+                        got: other.data_type(),
+                    });
+                }
+                None => return Err(CompileError::MissingOperand),
+            },
+            LadderElementKind::NormalClosed => match element.operand {
+                Some(Operand::Tag(_)) => {
+                    code.push(Instr::LoadNot(scope.bool_var(element, self.program)?));
+                }
+                Some(Operand::Literal(Value::Bool(value))) => {
+                    code.push(Instr::LoadConst(!value));
+                }
+                Some(Operand::Literal(other)) => {
+                    return Err(CompileError::ExpectedBool {
+                        got: other.data_type(),
+                    });
+                }
+                None => return Err(CompileError::MissingOperand),
+            },
             LadderElementKind::Equal => {
                 code.push(scope.compare(element, self.program, CmpOp::Eq)?);
             }

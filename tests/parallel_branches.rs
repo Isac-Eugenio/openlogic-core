@@ -456,3 +456,36 @@ fn skipped_lane_is_rejected() {
         Err(CompileError::SkippedLane { row: 2 })
     );
 }
+
+#[test]
+fn literal_contacts_drive_coil() {
+    let program = bool_program(
+        2,
+        vec![
+            Element::new(
+                LadderElementKind::NormalOpen,
+                1,
+                1,
+                0,
+                Some(Operand::Literal(Value::Bool(true))),
+            ),
+            coil(2, 1, 3, 0),
+        ],
+    );
+    assert_eq!(output(&program, &[(1, false)]), true);
+
+    let program = bool_program(
+        2,
+        vec![
+            Element::new(
+                LadderElementKind::NormalClosed,
+                1,
+                1,
+                0,
+                Some(Operand::Literal(Value::Bool(true))),
+            ),
+            coil(2, 1, 3, 0),
+        ],
+    );
+    assert_eq!(output(&program, &[(1, false)]), false);
+}
