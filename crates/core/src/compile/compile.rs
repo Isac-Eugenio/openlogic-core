@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -33,10 +34,19 @@ pub enum CompileError {
     CallDestinationMustBeVariable,
     ReturnOutsideFunction,
     CallCycle,
+    DuplicateCell { row: u16, col: u16 },
+    SkippedLane { row: u16 },
+    UnclosedBranch { row: u16 },
+    MergeWithoutBranch { row: u16, col: u16 },
+    BranchElementAfterMerge { row: u16, col: u16 },
+    ActionInBranch { row: u16 },
+    ElementAfterAction { row: u16, col: u16 },
+    ExpressionTooDeep,
 }
 
-/// Compila o modelo editável para o IR. Rungs em série viram AND no power flow;
-/// ramos paralelos (OR) entram nas próximas iterações.
+/// Compila o modelo editável para o IR. Em cada rung, condições em série viram
+/// `AND` no power flow e ramos em paralelo (pistas `row > 0` fechadas por um
+/// `OR` estrutural, sem operandos) viram `OR`.
 pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
     let target = program
         .target
@@ -254,39 +264,271 @@ impl<'a> Compiler<'a> {
             if rung.elements.is_empty() {
                 return Err(CompileError::EmptyRung);
             }
-            let mut code = Vec::with_capacity(rung.elements.len() * 2);
-            let mut has_power = false;
-
-            for (index, element) in rung.elements.iter().enumerate() {
-                if is_condition(element.kind) {
-                    self.compile_condition(&mut code, element, scope)?;
-                    if has_power {
-                        code.push(Instr::And);
-                    }
-                    has_power = true;
-                } else {
-                    let later_action = rung.elements[index + 1..]
-                        .iter()
-                        .any(|next| is_action(next.kind));
-                    if has_power && later_action {
-                        code.push(Instr::Dup);
-                    }
-                    let action = self.compile_action(
-                        element,
-                        scope,
-                        current_function,
-                        return_type,
-                    )?;
-                    code.push(action);
-                    if has_power && !later_action {
-                        has_power = false;
-                    }
-                }
-            }
-
+            let code = if uses_parallel_layout(rung) {
+                self.compile_parallel_rung(rung, scope, current_function, return_type)?
+            } else {
+                self.compile_linear_rung(rung, scope, current_function, return_type)?
+            };
             out.push(RungCode { id: rung.id, code });
         }
         Ok(out)
+    }
+
+    /// Caminho legado: rung sem pistas e sem OR estrutural. Preserva a ordem
+    /// do `Vec` e o comportamento anterior (inclusive rungs sem layout).
+    fn compile_linear_rung(
+        &mut self,
+        rung: &Rung,
+        scope: &Scope,
+        current_function: Option<FunctionId>,
+        return_type: Option<DataType>,
+    ) -> Result<Vec<Instr>, CompileError> {
+        let mut code = Vec::with_capacity(rung.elements.len() * 2);
+        let mut has_power = false;
+
+        for (index, element) in rung.elements.iter().enumerate() {
+            if is_condition(element.kind) {
+                self.compile_condition(&mut code, element, scope)?;
+                if has_power {
+                    code.push(Instr::And);
+                }
+                has_power = true;
+            } else {
+                let later_action = rung.elements[index + 1..]
+                    .iter()
+                    .any(|next| is_action(next.kind));
+                if has_power && later_action {
+                    code.push(Instr::Dup);
+                }
+                let action = self.compile_action(
+                    element,
+                    scope,
+                    current_function,
+                    return_type,
+                )?;
+                code.push(action);
+                if has_power && !later_action {
+                    has_power = false;
+                }
+            }
+        }
+        Ok(code)
+    }
+
+    /// Caminho com layout de pistas (`row`): condições em série viram AND,
+    /// ramos paralelos fechados por um OR estrutural viram OR. Ações só podem
+    /// ficar na pista principal e depois de todas as condições/merges.
+    fn compile_parallel_rung(
+        &mut self,
+        rung: &Rung,
+        scope: &Scope,
+        current_function: Option<FunctionId>,
+        return_type: Option<DataType>,
+    ) -> Result<Vec<Instr>, CompileError> {
+        let mut cells: Vec<&Element> = rung.elements.iter().collect();
+        cells.sort_by_key(|element| (element.col, element.row));
+        for pair in cells.windows(2) {
+            if pair[0].col == pair[1].col && pair[0].row == pair[1].row {
+                return Err(CompileError::DuplicateCell {
+                    row: pair[0].row,
+                    col: pair[0].col,
+                });
+            }
+        }
+
+        let mut lanes: BTreeMap<u16, Lane> = BTreeMap::new();
+        lanes.insert(
+            0,
+            Lane {
+                power: PowerExpr::Const(true),
+                open: true,
+                has_condition: false,
+            },
+        );
+        let mut actions: Vec<Element> = Vec::new();
+        let mut action_seen = false;
+
+        let mut start = 0;
+        while start < cells.len() {
+            let col = cells[start].col;
+            let mut end = start + 1;
+            while end < cells.len() && cells[end].col == col {
+                end += 1;
+            }
+            let group = &cells[start..end];
+
+            // 1) Junções: OR estrutural na pista pai consome o ramo de baixo.
+            let mut merges: Vec<&Element> = group
+                .iter()
+                .copied()
+                .filter(|element| is_structural_or(element))
+                .collect();
+            merges.sort_by_key(|element| core::cmp::Reverse(element.row));
+            for merge in merges {
+                if action_seen {
+                    return Err(CompileError::ElementAfterAction {
+                        row: merge.row,
+                        col: merge.col,
+                    });
+                }
+                let branch_row = merge.row.checked_add(1).ok_or(CompileError::SkippedLane {
+                    row: merge.row,
+                })?;
+                if group.iter().any(|element| element.row == branch_row) {
+                    return Err(CompileError::BranchElementAfterMerge {
+                        row: branch_row,
+                        col,
+                    });
+                }
+                let parent_open = lanes
+                    .get(&merge.row)
+                    .map(|lane| lane.open)
+                    .unwrap_or(false);
+                if !parent_open {
+                    return Err(CompileError::MergeWithoutBranch {
+                        row: merge.row,
+                        col,
+                    });
+                }
+                let Some(branch) = lanes.get(&branch_row).filter(|lane| lane.open) else {
+                    return Err(CompileError::MergeWithoutBranch {
+                        row: merge.row,
+                        col,
+                    });
+                };
+                if !branch.has_condition {
+                    return Err(CompileError::UnclosedBranch { row: branch_row });
+                }
+                if let Some((&deeper_row, _)) = lanes
+                    .range((branch_row + 1)..)
+                    .find(|(_, lane)| lane.open)
+                {
+                    return Err(CompileError::UnclosedBranch { row: deeper_row });
+                }
+                let parent_power = lanes
+                    .get(&merge.row)
+                    .map(|lane| lane.power.clone())
+                    .expect("pista pai existe");
+                let branch_power = branch.power.clone();
+                lanes
+                    .get_mut(&merge.row)
+                    .expect("pista pai existe")
+                    .power = or_power(parent_power, branch_power);
+                let branch = lanes.get_mut(&branch_row).expect("ramo existe");
+                branch.open = false;
+                branch.has_condition = false;
+                branch.power = PowerExpr::Const(true);
+            }
+
+            // 2) Aberturas de ramo: split no fio à esquerda da coluna, antes
+            //    de avaliar qualquer condição desta coluna.
+            let mut open_rows: Vec<u16> = group
+                .iter()
+                .filter(|element| element.row > 0 && !is_structural_or(element))
+                .map(|element| element.row)
+                .collect();
+            open_rows.sort_unstable();
+            open_rows.dedup();
+            for row in open_rows {
+                let already_open = lanes.get(&row).map(|lane| lane.open).unwrap_or(false);
+                if already_open {
+                    continue;
+                }
+                let parent_row = row - 1;
+                let Some(parent) = lanes.get(&parent_row).filter(|lane| lane.open) else {
+                    return Err(CompileError::SkippedLane { row });
+                };
+                let power = parent.power.clone();
+                lanes.insert(
+                    row,
+                    Lane {
+                        power,
+                        open: true,
+                        has_condition: false,
+                    },
+                );
+            }
+
+            // 3) Avalia elementos da coluna (pista 0 primeiro, depois ramos).
+            for element in group.iter().copied() {
+                if is_structural_or(element) {
+                    continue;
+                }
+                if action_seen && !is_action(element.kind) {
+                    return Err(CompileError::ElementAfterAction {
+                        row: element.row,
+                        col: element.col,
+                    });
+                }
+                if is_condition(element.kind) {
+                    let lane = lanes
+                        .get_mut(&element.row)
+                        .filter(|lane| lane.open)
+                        .ok_or(CompileError::SkippedLane { row: element.row })?;
+                    let condition = PowerExpr::Condition(element.clone());
+                    lane.power = and_power(lane.power.clone(), condition);
+                    lane.has_condition = true;
+                } else if is_action(element.kind) {
+                    if element.row != 0 {
+                        return Err(CompileError::ActionInBranch { row: element.row });
+                    }
+                    action_seen = true;
+                    actions.push(element.clone());
+                } else {
+                    return Err(CompileError::MissingOperand);
+                }
+            }
+
+            start = end;
+        }
+
+        if let Some((&row, _)) = lanes.iter().find(|(row, lane)| **row > 0 && lane.open) {
+            return Err(CompileError::UnclosedBranch { row });
+        }
+
+        let power = lanes
+            .get(&0)
+            .map(|lane| lane.power.clone())
+            .expect("pista principal existe");
+        let extra_stack = usize::from(actions.len() > 1);
+        if power_depth(&power) + extra_stack > 8 {
+            return Err(CompileError::ExpressionTooDeep);
+        }
+
+        let mut code = Vec::with_capacity(rung.elements.len() * 2 + actions.len());
+        self.emit_power(&mut code, &power, scope)?;
+        let total_actions = actions.len();
+        for (index, element) in actions.iter().enumerate() {
+            if index + 1 < total_actions {
+                code.push(Instr::Dup);
+            }
+            let action = self.compile_action(element, scope, current_function, return_type)?;
+            code.push(action);
+        }
+        Ok(code)
+    }
+
+    fn emit_power(
+        &mut self,
+        code: &mut Vec<Instr>,
+        expr: &PowerExpr,
+        scope: &Scope,
+    ) -> Result<(), CompileError> {
+        match expr {
+            PowerExpr::Const(value) => code.push(Instr::LoadConst(*value)),
+            PowerExpr::Condition(element) => self.compile_condition(code, element, scope)?,
+            PowerExpr::And(left, right) => {
+                self.emit_power(code, left, scope)?;
+                self.emit_power(code, right, scope)?;
+                code.push(Instr::And);
+            }
+            PowerExpr::Or(left, right) => {
+                self.emit_power(code, left, scope)?;
+                self.emit_power(code, right, scope)?;
+                code.push(Instr::Or);
+            }
+        }
+        Ok(())
     }
 
     fn compile_condition(
@@ -498,6 +740,56 @@ impl<'a> Compiler<'a> {
             (Some(_), None) => Err(CompileError::MissingReturnValue),
             (None, Some(_)) => Err(CompileError::UnexpectedReturnValue),
             (None, None) => Ok(Instr::Return(None)),
+        }
+    }
+}
+
+/// `OR` sem operandos em uma rung com layout de pistas é a junção estrutural
+/// de dois ramos paralelos. Com operandos/args continua sendo a porta OR.
+fn is_structural_or(element: &Element) -> bool {
+    element.kind == LadderElementKind::Or
+        && element.args.is_empty()
+        && element.operand.is_none()
+        && element.rhs.is_none()
+}
+
+fn uses_parallel_layout(rung: &Rung) -> bool {
+    rung.elements
+        .iter()
+        .any(|element| element.row != 0 || is_structural_or(element))
+}
+
+struct Lane {
+    power: PowerExpr,
+    open: bool,
+    has_condition: bool,
+}
+
+#[derive(Debug, Clone)]
+enum PowerExpr {
+    Const(bool),
+    Condition(Element),
+    And(Box<PowerExpr>, Box<PowerExpr>),
+    Or(Box<PowerExpr>, Box<PowerExpr>),
+}
+
+fn and_power(left: PowerExpr, right: PowerExpr) -> PowerExpr {
+    match left {
+        PowerExpr::Const(true) => right,
+        left => PowerExpr::And(Box::new(left), Box::new(right)),
+    }
+}
+
+fn or_power(left: PowerExpr, right: PowerExpr) -> PowerExpr {
+    PowerExpr::Or(Box::new(left), Box::new(right))
+}
+
+fn power_depth(expr: &PowerExpr) -> usize {
+    match expr {
+        // Folhas boolean gates n-árias podem usar até 2 posições extras de pilha.
+        PowerExpr::Const(_) | PowerExpr::Condition(_) => 2,
+        PowerExpr::And(left, right) | PowerExpr::Or(left, right) => {
+            power_depth(left).max(1 + power_depth(right))
         }
     }
 }
