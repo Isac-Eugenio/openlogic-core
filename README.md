@@ -17,7 +17,7 @@ firmware/       binário esp-hal para esp32c3 (USB Serial/JTAG + ScanCycle + GPI
 ```
 
 A IDE (egui/eframe) fica em `openlogic-studio` e fala com este core apenas por
-`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 12`).
+`protocol::Envelope` serializado em postcard (`PROTOCOL_VERSION = 13`).
 
 ## Setup do alvo (`esp-generate`)
 
@@ -138,8 +138,12 @@ Os pinos ficam em `Element.args` na ordem da declaração IEC (índices em
 
 `PV`/`CV` aceitam qualquer tipo inteiro/bit string (`Byte`, `Word`, `SInt`, `Int`,
 `DInt`, `LInt`, `USInt`, `UInt`, `UDInt`, `ULInt`) desde que do mesmo tipo; `CU`,
-`CD`, `R`, `LD`, `Q`, `QU`, `QD` são `Bool`. O estado de cada contador é alocado
-por ocorrência compilada (`state`) e convertido para `Instr::Counter` no IR.
+`CD`, `R`, `LD`, `Q`, `QU`, `QD` são `Bool`. O estado é separado do código:
+cada `Instr::Counter` usa um índice local `state`, e o `Vm` mantém instâncias de
+estado persistentes por ponto de chamada (`InstanceState`). Duas chamadas de uma
+mesma função em pontos diferentes têm contadores/instâncias independentes, e
+chamadas aninhadas criam sub-instâncias por instância pai. No IR a ação vira
+`Instr::Counter`.
 
 ### Temporizadores IEC 61131-3 (`TON`, `TOF`, `TP`)
 
@@ -166,6 +170,20 @@ Os temporizadores rodam apenas quando o rung está energizado. O IR usa
 O avanço de tempo é passado explicitamente por `Vm::eval_rungs_with_dt`,
 `Vm::scan_cycle_with_dt` ou `ScanCycle::run_once_with_dt` (os métodos sem `dt`
 usam `dt = 0`).
+
+### Instâncias de estado (timers/contadores)
+
+O código compilado (`FunctionCode`) não carrega mais o estado em si. O `Vm`
+mantém uma árvore de `InstanceState` (raiz = main; cada `Instr::Call` tem um
+`instance_slot` local que aponta para uma instância filha persistente). Assim:
+
+- `TON_1` e `TON_2` em pontos de chamada diferentes têm `ET`, `Q` e memória de
+  borda próprios;
+- duas chamadas da mesma função FC a partir de degraus diferentes não
+  compartilham temporizador/contador;
+- funções aninhadas herdam a instância do chamador (sub-instância por chamada);
+- um mesmo ponto de chamada mantém seu estado entre scans, como um FB;
+- `state` em `Instr::Timer`/`Instr::Counter` é um índice local da instância.
 
 ## Ramos paralelos no Ladder
 

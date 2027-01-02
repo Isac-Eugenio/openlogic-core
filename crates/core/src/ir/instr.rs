@@ -125,6 +125,9 @@ pub enum Instr {
         function: FunctionId,
         args: heapless::Vec<IrOperand, MAX_FUNCTION_ARGS>,
         dest: Option<VarRef>,
+        /// Slot local de instância dentro do código chamador; cada ponto de
+        /// chamada possui estado persistente próprio (timers/contadores).
+        instance_slot: u16,
     },
     /// Ação de rung: se o topo da pilha for `true`, encerra a função retornando
     /// o valor do operando (ou `None`, quando não há operando).

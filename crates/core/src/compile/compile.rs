@@ -49,6 +49,7 @@ pub enum CompileError {
     TimerTypeMismatch { pin: usize, expected: DataType, got: DataType },
     TimerOutputMustBeVariable { pin: usize },
     TooManyTimers,
+    TooManyInstances,
     ReturnOutsideFunction,
     CallCycle,
     DuplicateCell { row: u16, col: u16 },
@@ -98,6 +99,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
         edges: BTreeMap::new(),
         next_counter_state: 0,
         next_timer_state: 0,
+        next_call_slot: 0,
     };
     for function in &program.functions {
         compiler.edges.insert(function.id, Vec::new());
@@ -105,6 +107,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
 
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
+        compiler.reset_instance_slots();
         let scope = Scope::new(program, Some(function))?;
         let name = heapless_name(&function.name)?;
         let param_types = function.params.iter().map(|param| param.data_type).collect();
@@ -125,6 +128,7 @@ pub fn compile(program: &Program) -> Result<IrProgram, CompileError> {
         });
     }
 
+    compiler.reset_instance_slots();
     let main_scope = Scope::new(program, None)?;
     let rungs = compiler.compile_rungs(&program.rungs, &main_scope, None, None)?;
 
@@ -275,9 +279,16 @@ struct Compiler<'a> {
     edges: BTreeMap<FunctionId, Vec<FunctionId>>,
     next_counter_state: u16,
     next_timer_state: u16,
+    next_call_slot: u16,
 }
 
 impl<'a> Compiler<'a> {
+    fn reset_instance_slots(&mut self) {
+        self.next_counter_state = 0;
+        self.next_timer_state = 0;
+        self.next_call_slot = 0;
+    }
+
     fn compile_rungs(
         &mut self,
         rungs: &[Rung],
@@ -994,10 +1005,17 @@ impl<'a> Compiler<'a> {
             }
         }
 
+        let instance_slot = self.next_call_slot;
+        self.next_call_slot = self
+            .next_call_slot
+            .checked_add(1)
+            .ok_or(CompileError::TooManyInstances)?;
+
         Ok(Instr::Call {
             function: function_id,
             args,
             dest,
+            instance_slot,
         })
     }
 

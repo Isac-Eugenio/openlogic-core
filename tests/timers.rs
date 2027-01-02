@@ -3,8 +3,8 @@ use openlogic_core::ir::{Instr, TimerKind};
 use openlogic_core::model::language::spec_for;
 use openlogic_core::model::timers::*;
 use openlogic_core::model::{
-    DataType, Element, GpioConfig, LadderElementKind, Operand, Program, Rung, Tag, TargetSetup,
-    Value,
+    DataType, Element, Function, GpioConfig, LadderElementKind, Local, Operand, Param, Program,
+    Rung, Tag, TargetSetup, Value,
 };
 use openlogic_core::runtime::{GpioIo, ScanCycle};
 
@@ -388,4 +388,175 @@ fn timer_ir_roundtrip() {
     let bytes = ir.to_bytes().unwrap();
     let decoded = openlogic_core::ir::IrProgram::from_bytes(&bytes).unwrap();
     assert_eq!(decoded, ir);
+}
+
+fn always_true_condition(rung_id: u32, col: u16) -> Element {
+    Element::new(
+        LadderElementKind::NormalOpen,
+        rung_id,
+        col,
+        0,
+        Some(Operand::Literal(Value::Bool(true))),
+    )
+}
+
+fn ton_function(function_id: u32, param_id: u32, q_local: u32, et_local: u32, name: &str) -> Function {
+    Function {
+        id: function_id,
+        name: name.into(),
+        return_type: Some(DataType::Time),
+        params: vec![Param::new(param_id, "IN", DataType::Bool)],
+        locals: vec![
+            Local::new(q_local, "Q", Value::Bool(false)),
+            Local::new(et_local, "ET", Value::Time(0)),
+        ],
+        rungs: vec![
+            Rung::with_elements(
+                1,
+                vec![
+                    always_true_condition(1, 1),
+                    Element::new(LadderElementKind::Ton, 1, 3, 0, None).with_args(&[
+                        Operand::Tag(param_id),
+                        Operand::Literal(Value::Time(1000)),
+                        Operand::Tag(q_local),
+                        Operand::Tag(et_local),
+                    ]),
+                ],
+            ),
+            Rung::with_elements(
+                2,
+                vec![
+                    always_true_condition(2, 1),
+                    Element::new(
+                        LadderElementKind::Return,
+                        2,
+                        3,
+                        0,
+                        Some(Operand::Tag(et_local)),
+                    ),
+                ],
+            ),
+        ],
+    }
+}
+
+fn call_rung(rung_id: u32, function_id: u32, input: u32, dest: u32) -> Rung {
+    Rung::with_elements(
+        rung_id,
+        vec![
+            always_true_condition(rung_id, 1),
+            Element::new(
+                LadderElementKind::Function,
+                rung_id,
+                3,
+                0,
+                Some(Operand::Tag(dest)),
+            )
+            .with_function(function_id)
+            .with_args(&[Operand::Tag(input)]),
+        ],
+    )
+}
+
+#[test]
+fn timers_inside_function_have_independent_state_per_call_site() {
+    let program = Program {
+        target: TargetSetup::default(),
+        tags: vec![
+            Tag::new(1, "in1", Value::Bool(false)),
+            Tag::new(2, "in2", Value::Bool(false)),
+            Tag::new(3, "et1", Value::Time(0)),
+            Tag::new(4, "et2", Value::Time(0)),
+        ],
+        functions: vec![ton_function(100, 500, 501, 502, "ton_et")],
+        rungs: vec![call_rung(1, 100, 1, 3), call_rung(2, 100, 2, 4)],
+    };
+    let ir = compile(&program).unwrap();
+    let mut rt = ScanCycle::<8>::new(ir).unwrap();
+    let mut io = NoIo;
+
+    rt.tags.set(1, Value::Bool(true)).unwrap();
+    rt.run_once_with_dt(&mut io, 0).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(0)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(0)));
+
+    rt.run_once_with_dt(&mut io, 400).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(400)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(0)));
+
+    rt.tags.set(2, Value::Bool(true)).unwrap();
+    rt.run_once_with_dt(&mut io, 200).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(600)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(0)), "segunda instância inicia em 0");
+
+    rt.run_once_with_dt(&mut io, 400).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(1000)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(400)));
+}
+
+#[test]
+fn nested_function_instances_keep_inner_timer_state_separate() {
+    let inner = ton_function(101, 510, 511, 512, "inner_ton");
+    // outer(IN) chama inner(IN) e retorna o ET.
+    let outer = Function {
+        id: 102,
+        name: "outer_ton".into(),
+        return_type: Some(DataType::Time),
+        params: vec![Param::new(520, "IN", DataType::Bool)],
+        locals: vec![Local::new(521, "Res", Value::Time(0))],
+        rungs: vec![
+            Rung::with_elements(
+                1,
+                vec![
+                    always_true_condition(1, 1),
+                    Element::new(
+                        LadderElementKind::Function,
+                        1,
+                        3,
+                        0,
+                        Some(Operand::Tag(521)),
+                    )
+                    .with_function(101)
+                    .with_args(&[Operand::Tag(520)]),
+                ],
+            ),
+            Rung::with_elements(
+                2,
+                vec![
+                    always_true_condition(2, 1),
+                    Element::new(
+                        LadderElementKind::Return,
+                        2,
+                        3,
+                        0,
+                        Some(Operand::Tag(521)),
+                    ),
+                ],
+            ),
+        ],
+    };
+    let program = Program {
+        target: TargetSetup::default(),
+        tags: vec![
+            Tag::new(1, "in1", Value::Bool(false)),
+            Tag::new(2, "in2", Value::Bool(false)),
+            Tag::new(3, "et1", Value::Time(0)),
+            Tag::new(4, "et2", Value::Time(0)),
+        ],
+        functions: vec![inner, outer],
+        rungs: vec![call_rung(1, 102, 1, 3), call_rung(2, 102, 2, 4)],
+    };
+    let ir = compile(&program).unwrap();
+    let mut rt = ScanCycle::<8>::new(ir).unwrap();
+    let mut io = NoIo;
+    rt.tags.set(1, Value::Bool(true)).unwrap();
+    rt.run_once_with_dt(&mut io, 0).unwrap();
+    rt.run_once_with_dt(&mut io, 300).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(300)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(0)));
+
+    rt.tags.set(2, Value::Bool(true)).unwrap();
+    rt.run_once_with_dt(&mut io, 100).unwrap();
+    assert_eq!(rt.tags.get(3), Some(Value::Time(400)));
+    assert_eq!(rt.tags.get(4), Some(Value::Time(0)), "inner da 2ª instância começa do zero");
 }

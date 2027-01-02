@@ -26,6 +26,7 @@ pub enum VmError {
     DivideByZero,
     CounterStateOutOfRange,
     TimerStateOutOfRange,
+    InstanceStateOutOfRange,
 }
 
 impl From<TagError> for VmError {
@@ -67,6 +68,16 @@ struct TimerState {
     active: bool,
 }
 
+/// Estado persistente de uma instância de código (main ou chamada de função).
+/// Código e estado ficam separados: cada ponto de chamada tem sua própria
+/// instância, com contadores, temporizadores e sub-instâncias independentes.
+#[derive(Debug, Clone, Default)]
+struct InstanceState {
+    counters: Vec<CounterState>,
+    timers: Vec<TimerState>,
+    children: Vec<Option<usize>>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Vm {
     ir: IrProgram,
@@ -75,8 +86,7 @@ pub struct Vm {
     frames: Vec<Frame>,
     locals: Vec<Value>,
     initials: Vec<Value>,
-    counters: Vec<CounterState>,
-    timers: Vec<TimerState>,
+    instances: Vec<InstanceState>,
 }
 
 impl Vm {
@@ -88,25 +98,8 @@ impl Vm {
             .max()
             .unwrap_or(0);
         let capacity = max_slots.saturating_mul(MAX_CALL_DEPTH);
-        let mut counter_slots: u16 = 0;
-        let mut timer_slots: u16 = 0;
-        let rungs = ir
-            .rungs
-            .iter()
-            .chain(ir.functions.iter().flat_map(|function| function.rungs.iter()));
-        for rung in rungs {
-            for instr in &rung.code {
-                if let Instr::Counter { state, .. } = instr {
-                    counter_slots = counter_slots.max(state.saturating_add(1));
-                } else if let Instr::Timer { state, .. } = instr {
-                    timer_slots = timer_slots.max(state.saturating_add(1));
-                }
-            }
-        }
-        let mut counters = Vec::with_capacity(counter_slots as usize);
-        counters.resize(counter_slots as usize, CounterState::default());
-        let mut timers = Vec::with_capacity(timer_slots as usize);
-        timers.resize(timer_slots as usize, TimerState::default());
+        let mut instances = Vec::new();
+        instances.push(InstanceState::default());
         Self {
             ir,
             scan: 0,
@@ -114,8 +107,7 @@ impl Vm {
             frames: Vec::with_capacity(MAX_CALL_DEPTH),
             locals: Vec::with_capacity(capacity),
             initials: Vec::with_capacity(capacity),
-            counters,
-            timers,
+            instances,
         }
     }
 
@@ -169,8 +161,8 @@ impl Vm {
             frames: &mut self.frames,
             locals: &mut self.locals,
             initials: &mut self.initials,
-            counters: &mut self.counters,
-            timers: &mut self.timers,
+            instances: &mut self.instances,
+            active_instance: 0,
             dt_ms,
         };
         match machine.eval_program(tags)? {
@@ -187,8 +179,8 @@ struct Machine<'a> {
     frames: &'a mut Vec<Frame>,
     locals: &'a mut Vec<Value>,
     initials: &'a mut Vec<Value>,
-    counters: &'a mut Vec<CounterState>,
-    timers: &'a mut Vec<TimerState>,
+    instances: &'a mut Vec<InstanceState>,
+    active_instance: usize,
     dt_ms: u32,
 }
 
@@ -299,10 +291,7 @@ impl<'a> Machine<'a> {
                             return Err(VmError::TypeMismatch);
                         };
                         let pv_int = value_as_counter_integer(pv_value)?;
-                        let slot = self
-                            .counters
-                            .get_mut(*state as usize)
-                            .ok_or(VmError::CounterStateOutOfRange)?;
+                        let slot = self.counter_state(*state)?;
                         let mut counter_value = slot.cv;
                         let q_value;
                         let qu_value;
@@ -390,10 +379,7 @@ impl<'a> Machine<'a> {
                             _ => return Err(VmError::TypeMismatch),
                         };
                         let dt_ms = self.dt_ms;
-                        let slot = self
-                            .timers
-                            .get_mut(*state as usize)
-                            .ok_or(VmError::TimerStateOutOfRange)?;
+                        let slot = self.timer_state(*state)?;
                         let was_in = slot.prev_in;
                         let output_q;
                         let elapsed_out;
@@ -464,6 +450,7 @@ impl<'a> Machine<'a> {
                     function,
                     args,
                     dest,
+                    instance_slot,
                 } => {
                     let enabled = stack.pop().ok_or(VmError::StackUnderflow)?;
                     if enabled {
@@ -472,7 +459,8 @@ impl<'a> Machine<'a> {
                             let value = self.resolve_operand(*arg, tags)?;
                             values.push(value).map_err(|_| VmError::StackOverflow)?;
                         }
-                        let returned = self.call_function(*function, &values, tags)?;
+                        let instance = self.ensure_child_instance(*instance_slot)?;
+                        let returned = self.call_function(*function, &values, tags, instance)?;
                         if let (Some(dest), Some(value)) = (*dest, returned) {
                             self.set_var(dest, value, tags)?;
                         }
@@ -496,11 +484,69 @@ impl<'a> Machine<'a> {
         Ok(Outcome::Normal)
     }
 
+    fn counter_state(&mut self, state: u16) -> Result<&mut CounterState, VmError> {
+        let index = state as usize;
+        let active = self.active_instance;
+        let instance = self
+            .instances
+            .get_mut(active)
+            .ok_or(VmError::InstanceStateOutOfRange)?;
+        if instance.counters.len() <= index {
+            instance
+                .counters
+                .resize(index + 1, CounterState::default());
+        }
+        instance
+            .counters
+            .get_mut(index)
+            .ok_or(VmError::CounterStateOutOfRange)
+    }
+
+    fn timer_state(&mut self, state: u16) -> Result<&mut TimerState, VmError> {
+        let index = state as usize;
+        let active = self.active_instance;
+        let instance = self
+            .instances
+            .get_mut(active)
+            .ok_or(VmError::InstanceStateOutOfRange)?;
+        if instance.timers.len() <= index {
+            instance.timers.resize(index + 1, TimerState::default());
+        }
+        instance
+            .timers
+            .get_mut(index)
+            .ok_or(VmError::TimerStateOutOfRange)
+    }
+
+    fn ensure_child_instance(&mut self, slot: u16) -> Result<usize, VmError> {
+        let parent = self.active_instance;
+        let slot = slot as usize;
+        let parent_instance = self
+            .instances
+            .get_mut(parent)
+            .ok_or(VmError::InstanceStateOutOfRange)?;
+        if parent_instance.children.len() <= slot {
+            parent_instance.children.resize(slot + 1, None);
+        }
+        if let Some(index) = parent_instance.children[slot] {
+            return Ok(index);
+        }
+        let index = self.instances.len();
+        self.instances.push(InstanceState::default());
+        let parent_instance = self
+            .instances
+            .get_mut(parent)
+            .ok_or(VmError::InstanceStateOutOfRange)?;
+        parent_instance.children[slot] = Some(index);
+        Ok(index)
+    }
+
     fn call_function<B: TagBackend>(
         &mut self,
         function_id: FunctionId,
         args: &[Value],
         tags: &B,
+        instance: usize,
     ) -> Result<Option<Value>, VmError> {
         let ir = self.ir;
         let function_index = ir
@@ -527,6 +573,8 @@ impl<'a> Machine<'a> {
             self.initials.push(value);
         }
         self.frames.push(Frame { base, slots });
+        let previous_instance = self.active_instance;
+        self.active_instance = instance;
 
         let mut outcome = Outcome::Normal;
         for rung in &function.rungs {
@@ -538,11 +586,13 @@ impl<'a> Machine<'a> {
                 }
                 Err(err) => {
                     self.cleanup_frame(base);
+                    self.active_instance = previous_instance;
                     return Err(err);
                 }
             }
         }
         self.cleanup_frame(base);
+        self.active_instance = previous_instance;
         Ok(match outcome {
             Outcome::Normal => None,
             Outcome::Returned(value) => value,
